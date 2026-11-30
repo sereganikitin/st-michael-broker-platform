@@ -5,6 +5,8 @@ const {PrismaClient}=require('@st-michael/database');
 const DAY='2026-11-30';
 const p=new PrismaClient();
 const report={day:DAY,startedAt:new Date().toISOString(),bases:{},errors:[]};
+console.log('READ_ONLY_AUDIT_STARTED');
+const keepalive=setInterval(()=>console.log('READ_ONLY_AUDIT_RUNNING'),30000);
 const toDay=v=>v?String(v).slice(0,10):null;
 const bucket=rows=>rows.reduce((a,v)=>(a[toDay(v)||'none']=(a[toDay(v)||'none']||0)+1,a),{});
 const fields=(v,ks)=>Object.fromEntries(ks.filter(k=>v?.[k]!==undefined).map(k=>[k,v[k]]));
@@ -22,7 +24,7 @@ async function main(){
    const list=[];let total=null;
    for(let page=1;page<=20;page++){
     const d=await req(`/loyalty-base/${base}/agencies/search`,{page,pageSize:100,archived:'exclude',sortBy:'name',sortOrder:'asc',search:'',filter:{includeLowSignal:true},columns:{}});
-    total=d.total;list.push(...d.items);if(!d.items.length||list.length>=total)break;
+    total=d.total;list.push(...d.items);console.log('AUDIT_PAGE '+base+' '+page+' '+list.length);if(!d.items.length||list.length>=total)break;
    }
    const today=list.filter(v=>toDay(v.lastActivityAt)===DAY);
    report.bases[base]={total,scanned:list.length,lastActivityDistribution:bucket(list.map(v=>v.lastActivityAt)),updatedDistribution:bucket(list.map(v=>v.updatedAt)),today:today.map(v=>fields(v,['id','name','displayName','lastActivityAt','lastContactAt','lastCallAt','lastContactKind','updatedAt','metrics','metricSource','sourceFreshness'])),details:[]};
@@ -55,10 +57,12 @@ async function main(){
  }
 }
 main().catch(e=>report.errors.push({fatal:e.message})).finally(async()=>{
- await p.$disconnect();report.finishedAt=new Date().toISOString();
+ report.finishedAt=new Date().toISOString();
  const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv);
  const data=Buffer.concat([cipher.update(JSON.stringify(report,(_,v)=>typeof v==='bigint'?String(v):v)),cipher.final()]);
  const encryptedKey=crypto.publicEncrypt({key:Buffer.from(process.env.AUDIT_PUBLIC_KEY_B64,'base64'),oaepHash:'sha256'},key);
- console.log('AUDIT_ENCRYPTED='+JSON.stringify({key:encryptedKey.toString('base64'),iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),data:data.toString('base64')}));
+ const envelope=Buffer.from(JSON.stringify({key:encryptedKey.toString('base64'),iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),data:data.toString('base64')})).toString('base64');
+ for(let offset=0;offset<envelope.length;offset+=6000)console.log('AUDIT_CHUNK='+envelope.slice(offset,offset+6000));
  console.log('READ_ONLY_AUDIT_FINISHED');
+ await p.$disconnect();clearInterval(keepalive);
 });
