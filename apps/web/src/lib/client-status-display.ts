@@ -3,7 +3,6 @@ export type ClientStatusEvidence = {
   fixationStatus?: string | null;
   amoSyncStatus?: string | null;
   uniquenessExpiresAt?: string | null;
-  amoDelivery?: { version?: number; kind?: string; state?: string } | null;
 };
 
 const uniquenessLabels: Record<string, { label: string; cls: string }> = {
@@ -15,13 +14,12 @@ const uniquenessLabels: Record<string, { label: string; cls: string }> = {
 
 /** Presentation only: never modifies the uniqueness verdict or fixation state. */
 export function clientTransferUnconfirmed(client: ClientStatusEvidence): boolean {
-  if (client.amoDelivery) return client.amoDelivery.state !== 'CONFIRMED';
   return client.fixationStatus === 'NOT_FIXED'
     && (client.amoSyncStatus === 'FAILED' || client.amoSyncStatus === 'PENDING');
 }
 
 export function clientTransferAwaitingFixation(client: ClientStatusEvidence): boolean {
-  return !clientTransferUnconfirmed(client) && client.amoSyncStatus === 'SYNCED'
+  return client.amoSyncStatus === 'SYNCED'
     && client.fixationStatus === 'NOT_FIXED'
     && client.uniquenessStatus === 'CONDITIONALLY_UNIQUE';
 }

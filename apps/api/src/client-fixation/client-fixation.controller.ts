@@ -76,20 +76,6 @@ export class ClientFixationController {
     return this.fixationRequests.retryCheck(user.id, requestId);
   }
 
-  @Get('delivery-backlog')
-  @UseGuards(RolesGuard)
-  @Roles(UserRole.MANAGER, UserRole.ADMIN)
-  async deliveryBacklog(@Query('cursor') cursor?: string) {
-    return this.clientFixationService.deliveryBacklog(cursor);
-  }
-
-  @Post(':id/recover-delivery')
-  @UseGuards(RolesGuard)
-  @Roles(UserRole.MANAGER, UserRole.ADMIN)
-  async recoverDelivery(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Body() body: { reason?: string }) {
-    return this.clientFixationService.recoverDelivery(id, user.id, body?.reason || '');
-  }
-
   // 2026-06-19: список коллег по агентству — для координаторов в форме фиксации,
   // чтобы они выбирали реального брокера, ведущего клиента.
   @Get('agency-colleagues')

@@ -291,6 +291,14 @@ docker run --rm --network "$REHEARSAL_NET" \
 echo "=== Проверяем полную Prisma history после migrate deploy ==="
 validate_clone_migration_history true
 verify_operational_state
+if [ "$(docker exec st-michael-api printenv GIT_SHA)" = "b3e14071d8e093e47c0e6e9bb412d3959e06871c" ]; then
+    git show "$TRUSTED_SHA:scripts/rollback-844-queue-check.sql" > "$SCHEMA_CONTEXT/queue-check.sql"
+    counts=$(docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5000' \
+        "$REHEARSAL_ID" psql -X -v ON_ERROR_STOP=1 -AtF '|' -U postgres -d rehearsal \
+        < "$SCHEMA_CONTEXT/queue-check.sql")
+    echo "Rollback #844 rehearsal: unfinished receipts|mutating requests: $counts"
+    [ "$counts" = '0|0' ] || fail "Есть незавершённые передачи. Работающий API продолжает их обслуживать."
+fi
 
 echo "=== 5/6: Финальные счётчики после миграции (должны не измениться) ==="
 FINAL_BROKERS=$(docker exec "$REHEARSAL_ID" psql -U postgres -d rehearsal -tAc "SELECT count(*) FROM brokers;")

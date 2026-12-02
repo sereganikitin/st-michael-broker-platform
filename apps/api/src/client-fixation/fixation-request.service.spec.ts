@@ -119,20 +119,13 @@ function fixture() {
     fixClient: jest.fn(async (_actor, _payload, assertOwned, execution) => {
       await execution.beforeMutation();
       await assertOwned();
-      clients.push({
-        id: `client-${clients.length + 1}`, fixationRequestId: execution.requestId,
-        brokerId: _actor, responsibleBrokerId: execution.responsibleBrokerId,
-        uniquenessStatus: "UNDER_REVIEW", amoLeadId: BigInt(clients.length + 100),
-        amoDelivery: { version: 1, kind: "LEAD", state: "CONFIRMED", leadId: clients.length + 100, confirmedAt: new Date().toISOString() },
-      });
       return {
-        client: { id: clients[clients.length - 1].id },
+        client: { id: "client-1" },
         status: "UNDER_REVIEW",
         amoSyncStatus: "SYNCED",
         message: "На проверке",
       };
     }),
-    reconcileAmoDelivery: jest.fn(async (id: string) => clients.find((c) => c.id === id) || null),
   };
   const makeService = () => {
     const service = new FixationRequestService(
@@ -216,21 +209,6 @@ describe("durable fixation intake and delivery boundary", () => {
       expect(f.fixation.fixClient).toHaveBeenCalledTimes(1);
     },
   );
-
-  it.each([undefined, "SYNCED"])("does not treat a missing receipt as delivered when the domain reports %s", async (amoSyncStatus) => {
-    const f = fixture();
-    f.fixation.fixClient.mockImplementationOnce(async (_actor, _payload, _assert, execution) => {
-      await execution.beforeMutation();
-      return { client: { id: "local-only" }, status: "CONDITIONALLY_UNIQUE", amoSyncStatus, message: "Local verdict without a receipt" };
-    });
-    const request = await f.service.submit("actor", payload, "unconfirmed-local-only");
-    await f.service.process(request.requestId);
-    expect(f.rows[0].state).toBe("DELIVERY_PENDING");
-    f.rows[0].nextAttemptAt = new Date(0);
-    await f.service.drain();
-    expect(f.fixation.fixClient).toHaveBeenCalledTimes(1);
-    expect((await f.service.get("actor", request.requestId)).requestState).toBe("DELIVERY_PENDING");
-  });
 
   it("recovers a lost transaction acknowledgement from its durable key", async () => {
     const f = fixture();
@@ -382,10 +360,6 @@ describe("durable fixation intake and delivery boundary", () => {
     });
     f.rows[1].nextAttemptAt = new Date(0);
     await f.makeService().drain();
-    expect(f.rows[1].state).toBe("NEEDS_REVIEW");
-    f.clients[1].amoDelivery = { version: 1, kind: "LEAD", state: "CONFIRMED", leadId: 123, confirmedAt: new Date().toISOString() };
-    f.rows[1].nextAttemptAt = new Date(0);
-    await f.makeService().drain();
     expect(f.rows[1]).toMatchObject({
       state: "COMPLETED",
       result: { status: "REJECTED" },
@@ -415,7 +389,11 @@ describe("durable fixation intake and delivery boundary", () => {
     const f = fixture();
     const request = await f.service.submit("actor", payload, "key");
     await f.service.process(request.requestId);
-    f.clients[0].uniquenessStatus = "REJECTED";
+    f.clients.push({
+      id: "client-1",
+      fixationRequestId: request.requestId,
+      uniquenessStatus: "REJECTED",
+    });
     expect(await f.service.get("actor", request.requestId)).toMatchObject({
       status: "REJECTED",
     });

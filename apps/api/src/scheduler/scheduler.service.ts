@@ -1,9 +1,7 @@
 import { AmoUniquenessRecoveryService } from '../webhooks/amo-uniqueness-recovery.service';
 import { Injectable, Inject, Logger, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { Prisma, PrismaClient, UniquenessStatus } from '@st-michael/database';
-import { readFixationDelivery } from '../client-fixation/fixation-delivery';
-import { FixationDeliveryService } from '../client-fixation/fixation-delivery.service';
+import { PrismaClient, UniquenessStatus } from '@st-michael/database';
 import { InjectQueue } from '@nestjs/bull';
 import type { Queue } from 'bull';
 import { AmoCrmAdapter, AMO_CONTACT_FIELDS, AMO_LEAD_FIELDS, AMO_PIPELINES, amoFixationRecoverWindowFromCreatedAt, getLeadCustomFieldNumber, getLeadCustomFieldValue, pipelineToProject, leadToProject, statusToDealStatus, isDealStage, mapMeetingStatus, BROKER_PIPELINE_ID, MorekitAdapter, morekitPhone, morekitProjectName, morekitLeadDate, normalizeAmoFixationClientPhone } from '@st-michael/integrations';
@@ -1307,10 +1305,6 @@ export class SchedulerService {
     await this.alertRemainingBrokerAmoContactMissing();
     const candidates = await this.prisma.client.findMany({
       where: {
-        AND: [{ OR: [
-          { amoDelivery: { equals: Prisma.AnyNull } },
-          { amoDelivery: { path: ['kind'], equals: 'LEAD' } },
-        ] }],
         amoSyncStatus: { in: ['FAILED', 'PENDING'] } as any,
         amoSyncAttempts: { lt: AMO_RETRY_MAX_ATTEMPTS },
         // If an amo id is already recorded, creating another lead is unsafe.
@@ -1493,17 +1487,15 @@ export class SchedulerService {
           continue;
         }
 
-        const deliveryIntent = readFixationDelivery(client.amoDelivery);
-        if (!client.fixationAgencyId && !deliveryIntent) {
+        if (!client.fixationAgencyId) {
           await this.sendOpsAlert(
             `🔴 Рабочий сайт: фиксацию нельзя повторить\nНомер заявки: ${clientId}\nНомер брокера: ${brokerId}\nПричина: у заявки не указано агентство. Нужна ручная проверка.`,
             `scheduler:amo-retry:missing-agency:${clientId}`,
           );
           throw new Error('Fixation agency is not configured; retry cannot continue');
         }
-        const agency = client.fixationAgencyId
-          ? await this.prisma.agency.findUnique({ where: { id: client.fixationAgencyId } }) : null;
-        if (!agency && !deliveryIntent) {
+        const agency = await this.prisma.agency.findUnique({ where: { id: client.fixationAgencyId } });
+        if (!agency) {
           await this.sendOpsAlert(
             `🔴 Рабочий сайт: фиксацию нельзя повторить\nНомер заявки: ${clientId}\nНомер брокера: ${brokerId}\nПричина: указанное агентство не найдено. Нужна ручная проверка.`,
             `scheduler:amo-retry:missing-agency:${clientId}`,
@@ -1569,8 +1561,8 @@ export class SchedulerService {
           clientRegion: client.clientRegion || undefined,
           brokerPhone: retryBroker.phone,
           brokerAmoContactId,
-          agencyName: agency?.name || '',
-          agencyInn: agency?.inn || '',
+          agencyName: agency.name,
+          agencyInn: agency.inn,
           comment: client.comment || '',
           project: client.project as any,
           propertyType: client.propertyType || undefined,
@@ -1602,19 +1594,13 @@ export class SchedulerService {
             // (статус SYNCED). Webhook от amoCRM искал Client по amoLeadId
             // и не находил.
             amoLeadId: BigInt(createdAmoLeadId),
-            ...(deliveryIntent ? { amoDelivery: {
-              ...deliveryIntent,
-              reviewRequired: !!(deliveryIntent.reviewRequired || retryVerdict?.rule === 'RULE_EXCEPTION_AFTER_SALES_MEETING'),
-              ...(retryVerdict?.rule === 'RULE_EXCEPTION_AFTER_SALES_MEETING' && retryVerdict.triggerLeadId
-                ? { previousLeadId: Number(retryVerdict.triggerLeadId) } : {}),
-            } } : {}),
-            ...(!deliveryIntent && retryVerdict?.rule === 'RULE_EXCEPTION_AFTER_SALES_MEETING'
+            ...(retryVerdict?.rule === 'RULE_EXCEPTION_AFTER_SALES_MEETING'
               ? {
                   uniquenessStatus: UniquenessStatus.UNDER_REVIEW,
                   uniquenessExpiresAt: null,
                   uniquenessReason: `EXCEPTION_AFTER_SALES_MEETING:${retryVerdict.triggerLeadId || ''}`,
                 }
-              : requiresUniquenessRecheck && !deliveryIntent
+              : requiresUniquenessRecheck
                 ? {
                     uniquenessStatus: UniquenessStatus.CONDITIONALLY_UNIQUE,
                     uniquenessExpiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
@@ -1631,7 +1617,6 @@ export class SchedulerService {
           failed++;
           continue;
         }
-        if (deliveryIntent) await new FixationDeliveryService(this.prisma, this.amo).reconcile(clientId);
 
         // 2026-06-11: первый createFixationRequest упал — значит
         // ClientFixationService Морикит НЕ уведомил. Лид в amoCRM теперь
@@ -1645,7 +1630,7 @@ export class SchedulerService {
             const amount = client.amount ? Number(client.amount) : 0;
             this.morekit.notifyFixation({
               id: String(createdAmoLeadId),
-              agency: agency?.name || '',
+              agency: agency.name,
               broker_id: String(brokerAmoContactId),
               agent_name: retryBroker.fullName,
               agent_phone: morekitPhone(retryBroker.phone),
@@ -1814,30 +1799,6 @@ export class SchedulerService {
           && Number(lead?.pipeline_id) === 7600542
           && Number(lead?.status_id) === 62907286,
       );
-
-    const deliveryIntent = readFixationDelivery(client.amoDelivery);
-    if (deliveryIntent) {
-      if (!hasTriggerLeadId || !verdict.leads?.some((lead: any) => Number(lead.id) === triggerLeadId))
-        throw new Error('AMO_DELIVERY_REVIEW_LEAD_MISSING');
-      const manualDecision = await this.prisma.auditLog.findFirst({
-        where: { entity: 'Client', entityId: client.id, action: 'UNIQUENESS_RESOLVED' },
-        select: { id: true },
-      });
-      const routed = await this.prisma.client.updateMany({
-        where: { id: client.id, amoLeadId: null, amoSyncError: client.amoSyncError, amoDelivery: { equals: deliveryIntent } },
-        data: {
-          amoDelivery: { version: 1, kind: 'REVIEW_TASK', state: 'PENDING', leadId: triggerLeadId, attachBroker: isRule1 || isRule2Kc },
-          amoSyncStatus: 'PENDING', amoSyncError: null,
-          ...(!manualDecision ? {
-            uniquenessStatus: rule === 'RULE_REJECT_SALES_DEAL' ? UniquenessStatus.REJECTED
-              : isRule1 && !deliveryIntent.reviewRequired ? UniquenessStatus.CONDITIONALLY_UNIQUE : UniquenessStatus.UNDER_REVIEW,
-            uniquenessReason: isRule2Kc ? `RULE_2_KC_PENDING:${triggerLeadId}` : `AMO_${rule}:${triggerLeadId}`,
-          } : {}),
-        },
-      });
-      if (routed.count === 1) await new FixationDeliveryService(this.prisma, this.amo).reconcile(client.id);
-      return true;
-    }
 
     const uniquenessStatus = rule === 'RULE_REJECT_SALES_DEAL'
       ? UniquenessStatus.REJECTED
