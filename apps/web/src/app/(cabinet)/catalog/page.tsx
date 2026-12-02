@@ -4,6 +4,9 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { apiGet, apiPost } from '@/lib/api';
 import { Building, RefreshCw, ChevronLeft, ChevronRight, X, SlidersHorizontal, Heart, Printer, CalendarDays, Bookmark } from 'lucide-react';
 import { useFavorites } from '@/lib/favorites';
+import { InstallmentControls, LotQuotePrice } from '@/components/catalog/InstallmentControls';
+import { defaultTerms, quoteLot, type Terms } from '@/lib/installment-quote';
+import type { Presentation } from '@/lib/catalog-pdf';
 
 const statusLabels: Record<string, { label: string; cls: string }> = {
   AVAILABLE: { label: 'Свободен', cls: 'bg-success/20 text-success' },
@@ -33,7 +36,7 @@ function formatReadiness(lot: { builtYear?: number | null; readyQuarter?: number
   return `${lot.readyQuarter ? `${lot.readyQuarter} кв. ` : ''}${lot.builtYear}`;
 }
 
-function LotDetail({ lot, onClose, onBook, onVisit }: { lot: any; onClose: () => void; onBook: (lot: any) => void; onVisit: (lot: any) => void }) {
+function LotDetail({ lot, terms, onTermsChange, onLotRefresh, onClose, onBook, onVisit }: { terms: Terms; onTermsChange: (t:Terms) => void; onLotRefresh: (lot:any)=>void; lot: any; onClose: () => void; onBook: (lot: any) => void; onVisit: (lot: any) => void }) {
   // 2026-06-15: избранное через API (БД), не localStorage. См. useFavorites.
   const { isFavorite: isFav, toggle: toggleFav } = useFavorites();
   const isFavorite = isFav(lot.id);
@@ -47,46 +50,29 @@ function LotDetail({ lot, onClose, onBook, onVisit }: { lot: any; onClose: () =>
   const [activePhoto, setActivePhoto] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
-  const handlePrint = () => {
-    const w = window.open('', '_blank');
-    if (!w) return;
-    const priceDisplay = lot.discountPrice && Number(lot.discountPrice) > 0
-      ? `${Math.round(Number(lot.discountPrice)).toLocaleString('ru-RU')} ₽ (было ${Math.round(Number(lot.price)).toLocaleString('ru-RU')} ₽)`
-      : `${Math.round(Number(lot.price)).toLocaleString('ru-RU')} ₽`;
-    w.document.write(`
-      <html><head><title>Лот ${lot.number}</title>
-      <style>
-        body{font-family:Arial,sans-serif;padding:32px;color:#1a1a1a;max-width:800px;margin:0 auto}
-        h1{border-bottom:2px solid #B4936F;padding-bottom:8px}
-        .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0}
-        .row{padding:8px 12px;background:#f5f5f5;border-radius:4px}
-        .label{font-size:11px;color:#888;text-transform:uppercase}
-        .value{font-weight:600;margin-top:2px}
-        .price{font-size:24px;color:#B4936F;font-weight:bold;padding:16px;background:#f5f5f5;border-radius:8px;margin-top:16px}
-        img{max-width:100%;margin-top:16px}
-      </style></head><body>
-      <h1>Лот ${lot.number}</h1>
-      <div><strong>${projectLabels[lot.project] || lot.project}</strong> — ${lot.propertyType || ''}</div>
-      <div class="grid">
-        <div class="row"><div class="label">Корпус</div><div class="value">${lot.building || '—'}</div></div>
-        <div class="row"><div class="label">Этаж</div><div class="value">${lot.floor}${lot.floorsTotal ? ` / ${lot.floorsTotal}` : ''}</div></div>
-        <div class="row"><div class="label">Комнат</div><div class="value">${lot.rooms}</div></div>
-        <div class="row"><div class="label">Площадь</div><div class="value">${Number(lot.sqm)} м²</div></div>
-        ${lot.builtYear ? `<div class="row"><div class="label">Срок сдачи</div><div class="value">${formatReadiness(lot)}</div></div>` : ''}
-        ${lot.windowView ? `<div class="row"><div class="label">Вид из окна</div><div class="value">${lot.windowView}</div></div>` : ''}
-      </div>
-      <div class="price">Стоимость: ${priceDisplay}</div>
-      ${lot.planImageUrl ? `<img src="${lot.planImageUrl}" alt="Планировка" />` : ''}
-      </body></html>
-    `);
-    w.document.close();
-    setTimeout(() => { w.print(); }, 500);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+  const handlePrint = async () => {
+    const {quote,error} = quoteLot(lot,terms);
+    if (!quote) { setExportError(error || 'Не удалось рассчитать стоимость'); return; }
+    setExporting(true); setExportError('');
+    try {
+      const p = await apiGet<Presentation>(`/lots/${encodeURIComponent(lot.id)}/presentation`);
+      const current = quoteLot(p.lot,terms);
+      if (!current.quote || JSON.stringify(current.quote) !== JSON.stringify(quote)) {
+        onLotRefresh({...lot,...p.lot});
+        throw new Error('Данные лота обновились. Проверьте новую цену и повторите скачивание.');
+      }
+      const {downloadCatalogPdf} = await import('@/lib/catalog-pdf');
+      await downloadCatalogPdf(lot,p,quote);
+    } catch (e) { setExportError(e instanceof Error ? e.message : 'Не удалось скачать PDF'); }
+    finally { setExporting(false); }
   };
 
   return (
     <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-surface rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 relative" onClick={(e) => e.stopPropagation()}>
-        <button className="absolute top-4 right-4 text-text-muted hover:text-text" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label={`Лот ${lot.number}`} className="bg-surface rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 relative" onClick={(e) => e.stopPropagation()}>
+        <button aria-label="Закрыть карточку лота" className="absolute top-4 right-4 text-text-muted hover:text-text" onClick={onClose}>
           <X className="w-5 h-5" />
         </button>
 
@@ -203,32 +189,11 @@ function LotDetail({ lot, onClose, onBook, onVisit }: { lot: any; onClose: () =>
           </div>
         )}
 
-        <div className="bg-surface-secondary rounded-lg p-4">
-          {lot.discountPrice && Number(lot.discountPrice) > 0 ? (
-            <>
-              <div className="flex justify-between items-center mb-1">
-                <span className="text-text-muted text-sm">Без скидки</span>
-                <span className="text-sm text-text-muted line-through">{Math.round(Number(lot.price)).toLocaleString('ru-RU')} ₽</span>
-              </div>
-              <div className="flex justify-between items-center mb-2">
-                <span className="text-text-muted">Со скидкой{lot.discountPercent ? ` (-${Number(lot.discountPercent)}%)` : ''}</span>
-                <span className="text-2xl font-bold text-accent">{Math.round(Number(lot.discountPrice)).toLocaleString('ru-RU')} ₽</span>
-              </div>
-              {lot.discountName && <div className="text-xs text-accent mt-1">{lot.discountName}</div>}
-            </>
-          ) : (
-            <div className="flex justify-between items-center mb-2">
-              <span className="text-text-muted">Стоимость</span>
-              <span className="text-2xl font-bold text-accent">{Math.round(Number(lot.price)).toLocaleString('ru-RU')} ₽</span>
-            </div>
-          )}
-          {Number(lot.pricePerSqm) > 0 && (
-            <div className="flex justify-between items-center">
-              <span className="text-text-muted text-sm">Цена за м²</span>
-              <span className="text-sm">{Math.round(Number(lot.pricePerSqm)).toLocaleString('ru-RU')} ₽/м²</span>
-            </div>
-          )}
-        </div>
+        <fieldset disabled={exporting}>
+          <InstallmentControls project={lot.project} value={terms} onChange={onTermsChange}/>
+        </fieldset>
+        <div className="bg-surface-secondary rounded-lg p-4 mt-3"><LotQuotePrice lot={lot} terms={terms} details/></div>
+        {exportError && <p role="alert" className="text-error text-sm mt-3">{exportError}</p>}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-4">
           <button
@@ -249,9 +214,10 @@ function LotDetail({ lot, onClose, onBook, onVisit }: { lot: any; onClose: () =>
           <button
             className="btn btn-secondary flex items-center justify-center gap-2"
             onClick={handlePrint}
+            disabled={exporting || !quoteLot(lot,terms).quote}
           >
             <Printer className="w-4 h-4" />
-            Скачать PDF
+            {exporting ? 'Готовлю PDF…' : 'Скачать PDF'}
           </button>
           <button
             className={`btn flex items-center justify-center gap-2 ${isFavorite ? 'bg-error/20 text-error hover:bg-error/30' : 'btn-secondary'}`}
@@ -339,6 +305,9 @@ function ContactModal({ lot, kind, onClose }: { lot: any; kind: 'book' | 'visit'
 }
 
 export default function CatalogPage() {
+  const [paymentTerms,setPaymentTerms] = useState<Record<string,Terms>>({ZORGE9:{...defaultTerms(),term:12},SILVER_BOR:defaultTerms()});
+  const termsFor = (project:string) => paymentTerms[project] || defaultTerms();
+  const updateTerms = (project:string,t:Terms) => setPaymentTerms(current=>({...current,[project]:t}));
   const { isFavorite: isFav, toggle: toggleFav } = useFavorites();
   const [lots, setLots] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
@@ -496,6 +465,10 @@ export default function CatalogPage() {
       )}
 
       {/* Filters */}
+      <div className="card mb-6">
+        <h2 className="font-semibold mb-3">Условия оплаты</h2>
+        <div className="grid md:grid-cols-2 gap-3">{['ZORGE9','SILVER_BOR'].filter(p=>!projectFilter || projectFilter===p).map(p=><InstallmentControls key={p} project={p} value={termsFor(p)} onChange={t=>updateTerms(p,t)}/>)}</div>
+      </div>
       <div className="card mb-6" data-tour="catalog-filters">
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2 font-medium"><SlidersHorizontal className="w-4 h-4" />Фильтры{activeFiltersCount > 0 && <span className="text-xs bg-accent text-white px-2 py-0.5 rounded-full">{activeFiltersCount}</span>}</div>
@@ -555,7 +528,7 @@ export default function CatalogPage() {
           </div>
 
           <div>
-            <label className="text-xs text-text-muted block mb-1">Цена, ₽</label>
+            <label className="text-xs text-text-muted block mb-1">Цена по прайсу, ₽</label>
             <div className="flex gap-2">
               <input type="number" className="input" placeholder="от" value={priceMin} onChange={(e) => { setPriceMin(e.target.value); setPage(1); }} />
               <input type="number" className="input" placeholder="до" value={priceMax} onChange={(e) => { setPriceMax(e.target.value); setPage(1); }} />
@@ -702,20 +675,7 @@ export default function CatalogPage() {
                     {lot.builtYear && (
                       <div className="flex justify-between"><span className="text-text-muted">Сдача:</span><span>{formatReadiness(lot)}</span></div>
                     )}
-                    {lot.discountPrice && Number(lot.discountPrice) > 0 ? (
-                      <div className="pt-2 border-t border-border">
-                        <div className="flex justify-between items-center">
-                          <span className="text-text-muted text-xs">Без скидки:</span>
-                          <span className="text-xs text-text-muted line-through">{Math.round(Number(lot.price)).toLocaleString('ru-RU')} ₽</span>
-                        </div>
-                        <div className="flex justify-between items-center mt-0.5">
-                          <span className="text-text-muted text-xs">Со скидкой{lot.discountPercent ? ` -${Number(lot.discountPercent)}%` : ''}:</span>
-                          <span className="font-bold text-accent">{Math.round(Number(lot.discountPrice)).toLocaleString('ru-RU')} ₽</span>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex justify-between pt-2 border-t border-border"><span className="text-text-muted">Цена:</span><span className="font-bold text-accent">{Math.round(Number(lot.price)).toLocaleString('ru-RU')} ₽</span></div>
-                    )}
+                    <LotQuotePrice lot={lot} terms={termsFor(lot.project)}/>
                   </div>
                   {(lot.hasBalcony || lot.hasTerrace || lot.isPenthouse) && (
                     <div className="flex flex-wrap gap-1 mt-2">
@@ -744,6 +704,9 @@ export default function CatalogPage() {
       {selectedLot && (
         <LotDetail
           lot={selectedLot}
+          terms={termsFor(selectedLot.project)}
+          onTermsChange={t=>updateTerms(selectedLot.project,t)}
+          onLotRefresh={fresh=>{setSelectedLot(fresh);setLots(current=>current.map(l=>l.id===fresh.id?{...l,...fresh}:l));}}
           onClose={() => setSelectedLot(null)}
           onBook={(lot) => setContactModal({ lot, kind: 'book' })}
           onVisit={(lot) => setContactModal({ lot, kind: 'visit' })}

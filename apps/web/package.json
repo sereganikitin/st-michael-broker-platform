@@ -5,16 +5,18 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "test": "tsx --test src/lib/fixation-request-identity.test.ts src/lib/uniqueness-history.test.ts src/lib/loyalty-base-api.test.ts src/lib/materials-folder-tree.test.ts src/lib/materials-folder-layout.test.ts src/lib/materials-thumb.test.ts src/lib/materials-browser.test.ts src/lib/admin-documents-list.test.ts src/lib/materials-actions.test.ts src/lib/broker-tour-booking.test.ts src/lib/support-contacts.test.ts src/lib/sidebar-scroll.test.ts src/lib/admin-password.test.ts src/lib/published-cooperation-documents.test.ts src/lib/commission-display.test.ts src/lib/commission-published-terms.test.ts src/lib/client-status-display.test.ts src/lib/partner-contact.test.ts",
+    "test": "tsx --test src/lib/fixation-request-identity.test.ts src/lib/uniqueness-history.test.ts src/lib/loyalty-base-api.test.ts src/lib/materials-folder-tree.test.ts src/lib/materials-folder-layout.test.ts src/lib/materials-thumb.test.ts src/lib/materials-browser.test.ts src/lib/admin-documents-list.test.ts src/lib/materials-actions.test.ts src/lib/broker-tour-booking.test.ts src/lib/support-contacts.test.ts src/lib/sidebar-scroll.test.ts src/lib/admin-password.test.ts src/lib/published-cooperation-documents.test.ts src/lib/commission-display.test.ts src/lib/commission-published-terms.test.ts src/lib/client-status-display.test.ts src/lib/partner-contact.test.ts src/lib/installment-quote.test.ts",
     "start": "next start",
     "lint": "eslint ."
   },
   "dependencies": {
     "@hookform/resolvers": "^3.3.0",
+    "@pdf-lib/fontkit": "1.1.1",
     "@st-michael/shared": "*",
     "clsx": "^2.0.0",
     "lucide-react": "0.469.0",
     "next": "16.3.1",
+    "pdf-lib": "1.17.1",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-hook-form": "^7.48.0",
