@@ -44,4 +44,10 @@ export class CatalogController {
   async getLot(@Param('id') id: string) {
     return this.catalogService.getLot(id);
   }
+
+  @Get(':id/presentation')
+  @ApiOperation({ summary: 'Get verified project graphics for a lot PDF' })
+  async getPresentation(@Param('id') id: string) {
+    return this.catalogService.getPresentation(id);
+  }
 }

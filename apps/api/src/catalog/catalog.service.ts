@@ -2,6 +2,7 @@ import { Injectable, Inject, NotFoundException, BadRequestException } from '@nes
 import { PrismaClient } from '@st-michael/database';
 import { loadProfitbaseOffers, ProfitbaseFeedError } from './profitbase-feed';
 import { normalizeFeedGeneratedAt } from './profitbase-feed';
+import { buildCatalogPresentation } from './catalog-presentation';
 
 export const CATALOG_FEED_FRESHNESS_PREFIX = 'catalog.feed.freshness.';
 export type CatalogFeedFreshness = {
@@ -24,6 +25,12 @@ const FEEDS = [
 @Injectable()
 export class CatalogService {
   constructor(@Inject('PrismaClient') private prisma: PrismaClient) {}
+
+  async getPresentation(id: string) {
+    const lot = await this.prisma.lot.findUnique({where:{id}});
+    if (!lot) throw new NotFoundException('Lot not found');
+    return buildCatalogPresentation(lot);
+  }
 
   async syncFromFeed() {
     let totalCreated = 0;
