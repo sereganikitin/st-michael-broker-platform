@@ -693,6 +693,8 @@ model Client {
   amoSyncError         String?          @map("amo_sync_error")
   amoSyncAttempts      Int              @default(0) @map("amo_sync_attempts")
   amoSyncLastAttemptAt DateTime?        @map("amo_sync_last_attempt_at")
+  // Versioned delivery intent and acknowledgement; uniqueness is independent.
+  amoDelivery          Json?            @map("amo_delivery")
 
   // 2026-06-09: поля формы фиксации — раньше склеивались в comment строкой,
   // что мешало брокеру видеть структурированно. Теперь храним каждое поле
