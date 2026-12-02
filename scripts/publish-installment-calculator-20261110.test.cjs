@@ -448,3 +448,12 @@ test("backup freshness rejects future and exactly six-hour-old attestations", ()
     f.restore();
   }
 });
+
+test("publication lock permits only physical single-link root-owned non-writable coordination files", () => {
+  const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/publish-installment-calculator-20261110.yml'), 'utf8');
+  assert.ok(workflow.includes('600:0:1|644:0:1) return 0;;'));
+  assert.ok(workflow.includes('publication_guard_failed=lock_permissions'));
+  assert.ok(workflow.includes('lock_mode_valid &&'));
+  assert.ok(workflow.includes('flock -x -n 9'));
+  assert.ok(!workflow.includes('chmod 600 "$lock_path"'));
+});

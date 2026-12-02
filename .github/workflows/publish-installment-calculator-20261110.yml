@@ -155,13 +155,21 @@ jobs:
           case "$mode" in plan|apply) ;; *) exit 1;; esac
           lock_path=/tmp/st-michael-production-deploy.lock
           test -f "$lock_path" -a ! -L "$lock_path"
-          test "$(stat -Lc '%a:%u' "$lock_path")" = 600:0
+          lock_mode_valid() {
+            # deploy-update.sh creates this empty coordination file with umask 022.
+            # Read access is harmless; only root may write it. Never chmod/recreate it.
+            case "$(stat -Lc '%a:%u:%h' "$lock_path")" in
+              600:0:1|644:0:1) return 0;;
+              *) echo publication_guard_failed=lock_permissions >&2; return 1;;
+            esac
+          }
+          lock_mode_valid
           lock_identity=$(stat -Lc '%d:%i' "$lock_path")
           exec 9<"$lock_path"
           flock -x -n 9 || { echo production_lock_busy=true; exit 1; }
           assert_lock() {
             test -f "$lock_path" -a ! -L "$lock_path" &&
-            test "$(stat -Lc '%a:%u' "$lock_path")" = 600:0 &&
+            lock_mode_valid &&
             test "$(stat -Lc '%d:%i' "$lock_path")" = "$lock_identity" &&
             test "$(stat -Lc '%d:%i' "/proc/$$/fd/9")" = "$lock_identity" && flock -x -n 9
           }
