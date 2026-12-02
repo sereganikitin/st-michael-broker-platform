@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const DOC_ID = "f848c1a4-b8f5-4bfa-b4ef-16e56436276e";
-const OLD_URL = "/files/cooperation/calculator-rassrochki-2026-09.html";
+const OLD_URL = "/files/cooperation/calculator-rassrochki-5c0d2b8db13b1c8f0134a2105b244b1997a5fe81d508cc9e3a57ceefe1c4abf7.html";
 const ACTION = "INSTALLMENT_CALCULATOR_PUBLISHED";
 const MAX_BYTES = 2 * 1024 * 1024;
 const sha = (value) => crypto.createHash("sha256").update(value).digest("hex");

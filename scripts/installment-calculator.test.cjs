@@ -45,15 +45,15 @@ test("reviewed source conditions are ported without altering existing local edit
   delete expected.admin;
   assert.equal(
     crypto.createHash("sha256").update(JSON.stringify(expected)).digest("hex"),
-    "f0321a1afcf7c63504a3ce064bd5b8e145f81ade578a978e1813d38300ce2e0a",
+    "efed96b692a7a94278ebbbb677e6fa82ee94f22e2b4335a6ee865209cce4b351",
   );
-  assert.equal(expected.serbor.programs.tenten.fixedTerm, 8);
+  assert.equal(expected.serbor.programs.tenten.fixedTerm, 7);
   assert.equal(expected.zorge.promo.secondDate, "25.12.2026");
   assert.ok(fs.statSync(file).size > 100 * 1024);
 });
 
-test("Silver Bor replaces nine-month tables and 10/10/remainder with eight months", () => {
-  assert.equal(config.serbor.programs.tenten.fixedTerm, 8);
+test("Silver Bor replaces tables and 10/10/remainder use seven months", () => {
+  assert.equal(config.serbor.programs.tenten.fixedTerm, 7);
   const expected = {
     standard: {
       monthly: [0.175, 0.179, 0.182, 0.185, 0.186, 0.188],
@@ -69,12 +69,12 @@ test("Silver Bor replaces nine-month tables and 10/10/remainder with eight month
   for (const set of ["standard", "reduced"])
     for (const program of ["monthly", "quarterly", "half"]) {
       assert.deepEqual(
-        config.serbor[set][program]["8"],
+        config.serbor[set][program]["7"],
         expected[set][program],
       );
       assert.equal(config.serbor[set][program]["9"], undefined);
     }
-  assert.match(config.serbor.programs.tenten.hint, /Срок 8 месяцев/);
+  assert.match(config.serbor.programs.tenten.hint, /Срок 7 месяцев/);
 });
 
 test("Zorge one-room discount changes remain distinct by term and first installment", () => {
@@ -248,6 +248,7 @@ test("authored calculator scripts have only required external libraries and no a
   assert.deepEqual(external, [
     "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js",
     "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
+    "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js",
   ]);
   const authored = script("engine") + "\n" + script("app");
   assert.ok(
@@ -266,22 +267,22 @@ test("authored calculator scripts have only required external libraries and no a
   );
   assert.ok(!authored.includes("window.claude"));
   assert.ok(!authored.includes("art.publish"));
-  assert.ok(!html.includes("xlsx.full.min.js"));
+  assert.ok(html.includes("xlsx.full.min.js"));
   assert.ok(authored.includes("pdf.save(fname)"));
   assert.ok(!authored.includes("commissionPolicy"));
 });
 
-test("eight-month quarterly keeps the source regular formula and pays the remainder at term end", () => {
+test("seven-month quarterly keeps the source regular formula and pays the remainder at term end", () => {
   const api = engine();
   const result = api.calcFlat({
     price: 48070475,
     dvou: 480704.75,
     pv: 0.3,
-    term: 8,
+    term: 7,
     program: "quarterly",
     discount: 0.17,
   });
-  assert.equal(result.regular, api.xround(((result.S - result.PV) / 8) * 3, 2));
+  assert.equal(result.regular, api.xround(((result.S - result.PV) / 7) * 3, 2));
   assert.equal(result.count, 3);
   assert.equal(result.schedule[1].pay, result.regular);
   assert.equal(result.schedule[2].pay, result.regular);
@@ -292,10 +293,10 @@ test("eight-month quarterly keeps the source regular formula and pays the remain
   scheduleIsBalanced(result);
   const page = hostedCalculator();
   page.change("program", "quarterly");
-  page.change("term", "8");
-  assert.ok(page.result().includes("Месяц 3"));
-  assert.ok(page.result().includes("Месяц 6"));
-  assert.ok(page.result().includes("Месяц 8"));
+  page.change("term", "7");
+  assert.ok(page.result().includes("3 мес."));
+  assert.ok(page.result().includes("6 мес."));
+  assert.ok(page.result().includes("7 мес."));
   assert.ok(!page.result().includes("Месяц 9"));
 });
 
@@ -336,7 +337,7 @@ test("displayed payment cents add up exactly for every available program", () =>
         price: 48070475,
         dvou: 480704.75,
         pv: 0.1,
-        term: 8,
+        term: 7,
         program: "tenten",
         discount: set.tenten,
       }),
@@ -519,9 +520,9 @@ test("Silver Bor reservation amount follows a price change immediately", () => {
   const page = hostedCalculator();
   page.changeProject("serbor");
   page.input("price", "10000000");
-  assert.equal(page.element("f-dvou .fixed").textContent, "100 000 ₽");
+  assert.match(page.element("dvou-summary").textContent, /Стандарт: 90\s*400,00\s*₽ · Условия 15%: 95\s*400,00\s*₽/);
   page.change("dvou-pct", "0.02");
-  assert.equal(page.element("f-dvou .fixed").textContent, "200 000 ₽");
+  assert.match(page.element("dvou-summary").textContent, /Стандарт: 180\s*800,00\s*₽ · Условия 15%: 190\s*800,00\s*₽/);
 });
 
 test("switching from parking to Silver Bor updates results without an editable DVOu error node", () => {
@@ -530,9 +531,28 @@ test("switching from parking to Silver Bor updates results without an editable D
   assert.ok(page.result().includes("Машино-место"));
   page.changeProject("serbor");
   page.change("program", "quarterly");
-  page.change("term", "8");
+  page.change("term", "7");
   assert.ok(page.result().includes("Стандартные условия"));
   assert.ok(page.result().includes("Ежеквартальный платёж"));
-  assert.ok(page.result().includes("Месяц 8"));
+  assert.ok(page.result().includes("7 мес."));
   assert.ok(!page.result().includes("Машино-место"));
+});
+
+
+test("Silver Bor DVOu follows each discounted price; manual payments close exactly", () => {
+  const api = engine();
+  for (const discount of [0.174, 0.124]) for (const dvouPct of [0.01, 0.02]) {
+    const r = api.calcFlat({price:10000000,dvouPct,pv:0.3,term:7,program:"quarterly",discount});
+    assert.equal(r.dvou, (10000000-10000000*discount)*dvouPct);
+    assert.equal(r.total, r.S+r.dvou);
+    scheduleIsBalanced(r);
+  }
+  const r = api.calcFlat({price:18472185,dvou:100000,discount:0.2,pvRub:2400000,term:12,program:"monthly",overrides:{6:3000000}});
+  assert.equal(r.PV,2400000);
+  assert.equal(r.schedule.find(row=>row.n===6).pay,3000000);
+  scheduleIsBalanced(r);
+  const capped = api.calcFlat({price:18472185,dvou:100000,discount:0.2,pvRub:2400000,term:12,program:"monthly",overrides:{2:90000000}});
+  assert.equal(capped.schedule.at(-1).n,2);
+  assert.ok(capped.schedule.at(-1).capped);
+  scheduleIsBalanced(capped);
 });
