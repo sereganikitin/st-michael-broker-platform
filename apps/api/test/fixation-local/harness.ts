@@ -69,6 +69,7 @@ export type Scenario = {
   mode?: "temporary" | "hold-check" | "hold-post" | "lose-post";
   exceptionLead?: number;
   checks?: number;
+  verdict?: any;
 };
 export async function fakeCrm() {
   const scenarios = new Map<string, Scenario>();
@@ -78,6 +79,8 @@ export async function fakeCrm() {
   const payloads: any[] = [];
   let loseTaskResponse = false;
   let failLeadReads = false;
+  let failTaskPost: number | null = null;
+  let taskPostAttempts = 0;
   const server = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
@@ -86,6 +89,8 @@ export async function fakeCrm() {
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(body === undefined ? undefined : JSON.stringify(body));
     };
+    if (path.pathname === "/api/v4/account" && req.method === "GET")
+      return reply(200, { id: 12345, name: "Synthetic local CRM account" });
     if (path.pathname === "/api/v4/local-uniqueness") {
       const phone = path.searchParams.get("phone")!;
       const scenario = scenarios.get(phone) || {};
@@ -93,6 +98,7 @@ export async function fakeCrm() {
       scenarios.set(phone, scenario);
       if (scenario.mode === "hold-check") return;
       if (scenario.mode === "temporary") return reply(503, {});
+      if (scenario.verdict) return reply(200, scenario.verdict);
       return reply(
         200,
         scenario.exceptionLead
@@ -122,7 +128,9 @@ export async function fakeCrm() {
         pipeline_id: 7600542,
         status_id: 62907118,
         responsible_user_id: 765,
-        _embedded: { contacts: [{ id: input.brokerAmoContactId }] },
+        created_at: Math.floor(Date.now() / 1000),
+        client_contact_id: id + 10000000,
+        _embedded: { contacts: [{ id: input.brokerAmoContactId }, { id: id + 10000000 }] },
       };
       posts.push(row);
       leads.set(id, row);
@@ -142,6 +150,16 @@ export async function fakeCrm() {
             leads.has(Number(leadMatch[1])) ? 200 : 404,
             leads.get(Number(leadMatch[1])) || {},
           );
+    const linkMatch = /^\/api\/v4\/leads\/(\d+)\/link$/.exec(path.pathname);
+    if (linkMatch && req.method === "POST") {
+      const lead = leads.get(Number(linkMatch[1]));
+      if (!lead) return reply(404, {});
+      for (const item of JSON.parse(raw)) {
+        if (!lead._embedded.contacts.some((c: any) => c.id === item.to_entity_id))
+          lead._embedded.contacts.push({ id: item.to_entity_id });
+      }
+      return reply(200, {});
+    }
     if (path.pathname === "/api/v4/tasks" && req.method === "GET") {
       const ids = [...path.searchParams]
         .filter(([key]) => key.startsWith("filter[entity_id]"))
@@ -154,6 +172,12 @@ export async function fakeCrm() {
         : reply(204);
     }
     if (path.pathname === "/api/v4/tasks" && req.method === "POST") {
+      taskPostAttempts++;
+      if (failTaskPost) {
+        const status = failTaskPost;
+        failTaskPost = null;
+        return reply(status, {});
+      }
       for (const row of JSON.parse(raw))
         tasks.push({
           ...row,
@@ -168,11 +192,24 @@ export async function fakeCrm() {
       }
       return reply(200, { _embedded: { tasks: tasks.slice(-1) } });
     }
+    if (path.pathname === "/api/v4/contacts" && req.method === "GET") {
+      const query = (path.searchParams.get("query") || "").replace(/\D/g, "").slice(-10);
+      const selected = [...leads.values()].filter((l) => query && l.phone?.replace(/\D/g, "").endsWith(query));
+      const contacts = [...new Map(selected.map((l) => [l.client_contact_id, {
+        id: l.client_contact_id, custom_fields_values: [{ field_code: "PHONE", values: [{ value: l.phone }] }],
+      }])).values()];
+      return contacts.length ? reply(200, { _embedded: { contacts } }) : reply(204);
+    }
+    if (path.pathname === "/api/v4/leads" && req.method === "GET") {
+      const ids = [...path.searchParams].filter(([key]) => key.startsWith("filter[id]")).map(([, val]) => Number(val));
+      return reply(200, { _embedded: { leads: ids.map((id) => leads.get(id)).filter(Boolean) } });
+    }
     // Sales retroactive processing may look up contacts; the fixture contains no extra phone identities.
     if (/^\/api\/v4\/contacts\/\d+$/.test(path.pathname))
       return reply(200, {
         id: Number(path.pathname.split("/").pop()),
         custom_fields_values: [],
+        _embedded: { leads: [...leads.values()].filter((l) => l.client_contact_id === Number(path.pathname.split("/").pop())).map((l) => ({ id: l.id })) },
       });
     return reply(404, { message: `Unhandled local route ${path.pathname}` });
   });
@@ -184,6 +221,8 @@ export async function fakeCrm() {
     tasks,
     posts,
     payloads,
+    taskPostAttempts: () => taskPostAttempts,
+    rejectNextTaskPost: (status: number) => { failTaskPost = status; },
     loseNextTaskResponse: () => {
       loseTaskResponse = true;
     },
@@ -250,6 +289,7 @@ export function services(runId: string) {
     phoneLock,
     safety,
     fixation,
+    amo,
     outbox,
     webhooks,
     reviewTasks,

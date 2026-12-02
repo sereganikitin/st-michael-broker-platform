@@ -19,7 +19,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import { PrismaClient, UniquenessStatus } from "@st-michael/database";
+import { Prisma, PrismaClient, UniquenessStatus } from "@st-michael/database";
 import { Project } from "@st-michael/shared";
 import {
   AmoCrmAdapter,
@@ -71,6 +71,9 @@ import {
 } from "../common/amo-fixation-phone-state";
 import { findLatestFixationBrokerId } from "../common/latest-fixation-broker";
 import { resolveFixationBrokers } from "./fixation-assignment";
+import { FixationDeliveryService } from "./fixation-delivery.service";
+import { FixationDeliveryRecoveryService } from "./fixation-delivery-recovery.service";
+import { blockingFixationClientWhere, fixationDeliveryConfirmed, publicFixationDelivery, readFixationDelivery } from "./fixation-delivery";
 
 const UNIQUENESS_DAYS = 30;
 const msInDays = (days: number) => days * 24 * 60 * 60 * 1000;
@@ -301,12 +304,30 @@ export class ClientFixationService {
       mutationStarted = true;
     };
     try {
-      return await runInteractive(() =>
-        this.fixClientInner(brokerId, data, assertAmoCreateLeaseOwned, { requestId: execution?.requestId, responsibleBrokerId: execution?.responsibleBrokerId, beforeMutation }),
-      );
+      return await runInteractive(async () => {
+        const result = await this.fixClientInner(brokerId, data, assertAmoCreateLeaseOwned, { requestId: execution?.requestId, responsibleBrokerId: execution?.responsibleBrokerId, beforeMutation });
+        const current = result.client?.id ? await this.reconcileAmoDelivery(result.client.id) : null;
+        return {
+          ...result,
+          amoSyncStatus: fixationDeliveryConfirmed(current) ? "SYNCED" : result.amoSyncStatus === "FAILED" ? "FAILED" : "PENDING",
+          client: current ? { ...result.client, amoDelivery: publicFixationDelivery(current) } : result.client,
+        };
+      });
     } catch (error) {
       throw mutationStarted ? error : markFixationPreflightFailure(error);
     }
+  }
+
+  async reconcileAmoDelivery(clientId: string) {
+    return new FixationDeliveryService(this.prisma, this.amoCrmAdapter).reconcile(clientId);
+  }
+
+  async deliveryBacklog(cursor?: string) {
+    return new FixationDeliveryRecoveryService(this.prisma).list(cursor);
+  }
+
+  async recoverDelivery(clientId: string, actorId: string, reason: string) {
+    return new FixationDeliveryRecoveryService(this.prisma).recover(clientId, actorId, reason);
   }
 
   private async fixClientInner(
@@ -513,7 +534,7 @@ export class ClientFixationService {
 
     // Проверяем сначала запись ЭТОГО брокера — если он уже фиксировал, обновляем её.
     const existingClient = await this.prisma.client.findFirst({
-      where: { phone: data.phone, brokerId },
+      where: { phone: data.phone, brokerId, AND: [blockingFixationClientWhere] } as any,
       include: { deals: true, broker: true },
     });
 
@@ -585,6 +606,8 @@ export class ClientFixationService {
           project: data.project as any,
           fixationAgencyId: agency?.id,
           uniquenessStatus: UniquenessStatus.REJECTED,
+          amoSyncStatus: "PENDING",
+          amoDelivery: { version: 1, kind: "REVIEW_TASK", state: "PENDING", leadId: amoVerdict.triggerLeadId },
           uniquenessReason: `Клиент уже в стадии сделки (lead=${amoVerdict.triggerLeadId}). Уникальность отклонена.`,
           ...fixationFormFields,
         },
@@ -634,84 +657,14 @@ export class ClientFixationService {
         where: {
           phone: data.phone,
           NOT: { brokerId },
+          AND: [blockingFixationClientWhere],
           OR: [
             { fixationStatus: "FIXED" as any },
             { meetings: { some: { status: "COMPLETED" as any } } },
           ],
-        },
+        } as any,
         include: { broker: true, meetings: true },
       });
-
-      if (conflictingClient) {
-        // Создаём запись в UNDER_REVIEW у НОВОГО брокера и уведомляем менеджеров.
-        const client = await this.prisma.client.create({
-          data: {
-          ...(execution.requestId ? { fixationRequestId: execution.requestId } : {}),
-            brokerId,
-            responsibleBrokerId: responsibleBroker.id,
-            phone: data.phone,
-            fullName: data.fullName,
-            email: data.email || null,
-            comment: data.comment,
-            project: data.project as any,
-            fixationAgencyId: agency?.id ?? null,
-            uniquenessStatus: UniquenessStatus.UNDER_REVIEW,
-            uniquenessReason: `Конфликт: клиент уже на уникальности у брокера ${conflictingClient.broker.fullName} (${conflictingClient.broker.phone}). Менеджер проверит.`,
-            ...fixationFormFields,
-          },
-        });
-
-        // 2026-05-26: TG менеджерам / SMS брокеру отключены — note + task
-        // в amoCRM на лиде того клиента достаточно, КЦ возьмёт в работу.
-        // Двойное оповещение раздражало.
-
-        try {
-          await this.logAudit(
-            brokerId,
-            "CLIENT_FIXATION_CONFLICT",
-            "Client",
-            client.id,
-            {
-              scenario: "CROSS_BROKER_CONFLICT",
-              existingBrokerId: conflictingClient.brokerId,
-              existingBrokerName: conflictingClient.broker.fullName,
-            },
-          );
-        } catch (e: any) {
-          console.error("[fixClient conflict] audit failed:", e?.message || e);
-        }
-
-        // 2026-05-26: добавляем примечание в существующий amoCRM-лид
-        // того клиента — менеджер увидит «попытка повторной фиксации».
-        if (conflictingClient.amoLeadId) {
-          try {
-            await this.amoCrmAdapter.addRefixationAttemptNote(
-              Number(conflictingClient.amoLeadId),
-              {
-                requestingBrokerName: broker.fullName,
-                requestingBrokerPhone: broker.phone,
-                clientPhone: data.phone,
-              },
-            );
-          } catch (e: any) {
-            console.error(
-              "[fixClient conflict] amo refixation note failed:",
-              e?.message || e,
-            );
-          }
-        }
-
-        // 2026-09-09 (владелец): брокеру не сообщаем, у кого именно клиент на
-        // уникальности. Подробная причина остаётся в карточке для админов
-        // (страница «Конфликты уникальности») и в журнале, но из ответа
-        // брокеру вычищается.
-        return {
-          client: { ...client, uniquenessReason: SAFE_MESSAGES.CLIENT_UNIQUENESS_CONFLICT },
-          status: "UNDER_REVIEW",
-          message: SAFE_MESSAGES.CLIENT_UNIQUENESS_CONFLICT,
-          ...(agencyWarning ? { agencyWarning } : {}),
-        };
-      }
 
       // 2026-06-16: RULE_EXCEPTION_AFTER_SALES_MEETING — клиент уже в
       // средней стадии sales-pipeline у брокера A (думают/отложенный/
@@ -734,24 +687,37 @@ export class ClientFixationService {
           comment: data.comment,
           project: data.project as any,
           fixationAgencyId: agency?.id ?? null,
-          uniquenessStatus: isExceptionAfterSalesMeeting
+          uniquenessStatus: isExceptionAfterSalesMeeting || conflictingClient
             ? UniquenessStatus.UNDER_REVIEW
             : UniquenessStatus.CONDITIONALLY_UNIQUE,
-          uniquenessExpiresAt: isExceptionAfterSalesMeeting
+          uniquenessExpiresAt: isExceptionAfterSalesMeeting || conflictingClient
             ? null
             : new Date(Date.now() + msInDays(UNIQUENESS_DAYS)),
           uniquenessReason: isExceptionAfterSalesMeeting
             ? `EXCEPTION_AFTER_SALES_MEETING:${amoVerdict?.triggerLeadId || ""} ${amoVerdict?.reason || ""}`
-            : null,
+            : conflictingClient ? "CROSS_BROKER_CONFLICT: действующая фиксация или проведённая встреча; требуется проверка сотрудником." : null,
           // Fail closed before POST /leads. A crash after amo accepts the
           // request must leave a reconciliation row, never an auto-retry row.
           amoSyncStatus: "FAILED",
           amoSyncError: AMO_CREATE_IN_PROGRESS_MARKER,
           amoSyncAttempts: AMO_RETRY_MAX_ATTEMPTS,
           amoSyncLastAttemptAt: new Date(),
+          amoDelivery: { version: 1, kind: "LEAD", state: "PENDING", reviewRequired: !!(isExceptionAfterSalesMeeting || conflictingClient),
+            ...(isExceptionAfterSalesMeeting && amoVerdict?.triggerLeadId ? { previousLeadId: amoVerdict.triggerLeadId } : {}) },
           ...fixationFormFields,
         },
       });
+
+      if (conflictingClient) {
+        await this.logAudit(brokerId, "CLIENT_FIXATION_CONFLICT", "Client", client.id, {
+          scenario: "CROSS_BROKER_CONFLICT",
+          existingClientId: conflictingClient.id,
+          existingBrokerId: conflictingClient.brokerId,
+          responsibleBrokerId: responsibleBroker.id,
+          completedMeetingIds: conflictingClient.meetings.filter((m: any) => m.status === "COMPLETED").map((m: any) => m.id),
+          fixationStatus: conflictingClient.fixationStatus,
+        });
+      }
 
       // Сформировать комментарий из структурированных полей. Правка 2026-05-14.
       const commentParts: string[] = [];
@@ -1015,7 +981,7 @@ export class ClientFixationService {
       );
       return {
         client,
-        status: isExceptionAfterSalesMeeting ? "UNDER_REVIEW" : "CONDITIONALLY_UNIQUE",
+        status: isExceptionAfterSalesMeeting || conflictingClient ? "UNDER_REVIEW" : "CONDITIONALLY_UNIQUE",
         amoSyncStatus: newClientSync.amoSyncStatus,
         message: amoSyncOk
           ? "Client conditionally fixed. Expires in 30 days."
@@ -1091,6 +1057,8 @@ export class ClientFixationService {
         amoSyncError: AMO_CREATE_IN_PROGRESS_MARKER,
         amoSyncAttempts: AMO_RETRY_MAX_ATTEMPTS,
         amoSyncLastAttemptAt: new Date(),
+        amoDelivery: { version: 1, kind: "LEAD", state: "PENDING", reviewRequired: isExceptionAfterSalesMeeting,
+          ...(isExceptionAfterSalesMeeting && amoVerdict?.triggerLeadId ? { previousLeadId: amoVerdict.triggerLeadId } : {}) },
         ...fixationFormFields,
       },
     });
@@ -1480,6 +1448,12 @@ export class ClientFixationService {
             uniquenessExpiresAt: new Date(Date.now() + msInDays(UNIQUENESS_DAYS)),
           }),
           ...(triggerLeadIdNum && { amoLeadId: BigInt(triggerLeadIdNum) }),
+          amoSyncStatus: "PENDING",
+          amoDelivery: {
+            version: 1, kind: "REVIEW_TASK", state: "PENDING",
+            ...(triggerLeadIdNum ? { leadId: triggerLeadIdNum } : {}),
+            attachBroker: !!(isRule1 || isRule2Kc),
+          },
           uniquenessReason: reasonWithMarker,
           ...fixationFormFields,
         },
@@ -1493,6 +1467,15 @@ export class ClientFixationService {
         throw withFixationFailureCode(new ConflictException(
           "Связанная сделка относится к другой фиксации — требуется проверка сотрудником",
         ), "FIXATION_RESPONSIBLE_CONFLICT");
+      }
+      if (!readFixationDelivery(previous.amoDelivery)) {
+        await this.prisma.client.updateMany({
+          where: { id: previous.id, amoDelivery: { equals: Prisma.AnyNull } },
+          data: { amoDelivery: {
+            version: 1, kind: "REVIEW_TASK", state: "PENDING", leadId: triggerLeadIdNum!,
+            attachBroker: !!(isRule1 || isRule2Kc),
+          } },
+        });
       }
       try {
         await this.logAudit(
@@ -1534,204 +1517,11 @@ export class ClientFixationService {
       console.error("[handleRule1Or2Alarm] audit failed:", e?.message || e);
     }
 
-    if (amoVerdict.leads && amoVerdict.leads.length > 0) {
-      const targetLead =
-        amoVerdict.leads.find((l: any) => l.id === amoVerdict?.triggerLeadId) ||
-        amoVerdict.leads[0];
-      const projectName =
-        (
-          {
-            ZORGE9: "Зорге 9",
-            SILVER_BOR: "Берзарина 37",
-            TOLBUKHINA: "Толбухина",
-            UNKNOWN: "Не указан",
-          } as Record<string, string>
-        )[String(data.project)] || String(data.project);
-
-      // 2026-06-17: если триггер-лид в воронке продаж (например, sales
-      // «Встреча назначена» 62907158) — не пишем туда ничего. Правило
-      // от 15.06 «воронку продаж не трогаем» + уточнение 17.06: аларм
-      // создаётся только в КЦ-карточках 62907286. Client всё равно
-      // получит UNDER_REVIEW (уже создан выше).
-      const targetIsSalesPipeline =
-        targetLead.pipeline_id === 7600546 || // Берзарина
-        targetLead.pipeline_id === 7600550 || // Зорге9
-        targetLead.pipeline_id === 7600554; // Толбухина
-      if (targetIsSalesPipeline) {
-        console.log(
-          `[handleRule1Or2Alarm] targetLead ${targetLead.id} в sales-pipeline ${targetLead.pipeline_id} — пропускаем amo-записи (note/task/link)`,
-        );
-        return {
-          client,
-          status: isRule1 ? "CONDITIONALLY_UNIQUE" : "UNDER_REVIEW",
-          message: isRule1
-            ? `Клиент зафиксирован. КЦ уведомлены о параллельной фиксации.`
-            : `Клиент требует ручной проверки КЦ. ${amoVerdict.reason}`,
-        };
-      }
-
-      // Повторная фиксация ТЕМ ЖЕ брокером — он уже на лиде, не делаем
-      // повторный POST /leads/{id}/link (amo всё равно идемпотентно вернёт
-      // успех, но семантически бессмысленно).
-      //
-      // 2026-06-17: для RULE_2 КЦ MEETING_SCHEDULED (62907286) тоже
-      // прикрепляем брокера B контактом — чтобы КЦ-менеджер сразу видел
-      // в карточке всех претендентов. Маркер RULE_2_KC_PENDING защищает
-      // от автолифта в webhook.
-      // 2026-06-19: к лиду цепляем РЕАЛЬНОГО брокера (responsibleBroker),
-      // а не координатора. Для обычного брокера responsibleBroker = он сам.
-      const isSameBrokerRefix = !!(
-        existingClient && existingClient.brokerId === brokerId
-      );
-      const shouldAttach =
-        (isRule1 || isRule2Kc) &&
-        responsibleBroker.amoContactId &&
-        !isSameBrokerRefix;
-      if (shouldAttach) {
-        try {
-          await this.amoCrmAdapter.linkContactToLead(
-            targetLead.id,
-            Number(responsibleBroker.amoContactId),
-          );
-          console.log(
-            `[handleRule1Or2Alarm] брокер ${responsibleBroker.amoContactId} прикреплён к лиду ${targetLead.id} (rule=${amoVerdict.rule})`,
-          );
-        } catch (e: any) {
-          console.error(
-            `[handleRule1Or2Alarm] linkContactToLead failed для лида ${targetLead.id}:`,
-            e?.message || e,
-          );
-        }
-      }
-
-      // 2026-06-14: заголовок ноты зависит от того, кто фиксирует —
-      // ДРУГОЙ брокер пришёл на чужого клиента (новый контакт на лиде)
-      // ИЛИ тот же брокер заново подал заявку (нужно КЦ уведомление,
-      // но это не «новый брокер» — текст другой).
-      // 2026-07-03: отдельная ветка для «Фиксирую на другого брокера» —
-      // creator (А, broker) и executor (Б, responsibleBroker) разные, но
-      // с точки зрения brokerId у клиента это тот же А. Раньше это
-      // попадало в isSameBrokerRefix и в ноте писалось «повторная
-      // фиксация тем же брокером», что вводило КЦ в заблуждение.
-      const isDelegatedRefix =
-        isSameBrokerRefix && responsibleBroker.id !== broker.id;
-      const lines: string[] = [];
-      if (isDelegatedRefix) {
-        lines.push(
-          `⚠️ АЛАРМ — брокер ${broker.fullName} фиксирует уникальность на клиента через брокера ${responsibleBroker.fullName} (делегирование).`,
-        );
-      } else if (isSameBrokerRefix) {
-        lines.push(
-          `⚠️ АЛАРМ — повторная фиксация ТЕМ ЖЕ брокером на этого клиента.`,
-        );
-      } else if (isRule1) {
-        lines.push(
-          `⚠️ АЛАРМ — новый брокер на этом клиенте. Прикреплён к лиду контактом.`,
-        );
-      } else {
-        lines.push(
-          `⚠️ ПОДТВЕРДИТЬ УНИКАЛЬНОСТЬ — клиент уже активен в этом или другом лиде`,
-        );
-      }
-      lines.push(`Причина: ${amoVerdict.reason}`);
-      lines.push(``);
-      lines.push(`Клиент: ${data.fullName}`);
-      lines.push(`Телефон: ${data.phone}`);
-      if (data.email) lines.push(`Email: ${data.email}`);
-      lines.push(``);
-      lines.push(`Проект: ${projectName}`);
-      if (data.propertyType) lines.push(`Тип: ${data.propertyType}`);
-      if (data.roomsCount) lines.push(`Комнат: ${data.roomsCount}`);
-      if (data.sqm) lines.push(`Метраж: ${data.sqm} м²`);
-      if (data.amount)
-        lines.push(`Бюджет: ${data.amount.toLocaleString("ru-RU")} ₽`);
-      if (data.purchaseTiming)
-        lines.push(`Планирует покупку: ${data.purchaseTiming}`);
-      if (data.readinessLevel)
-        lines.push(`Готовность к сделке: ${data.readinessLevel}`);
-      lines.push(``);
-      // 2026-06-19: для координатора пишем РЕАЛЬНОГО брокера, плюс кто
-      // фактически нажал submit (если это разные люди).
-      lines.push(
-        `Брокер-агент: ${responsibleBroker.fullName} (${responsibleBroker.phone})`,
-      );
-      if (broker.id !== responsibleBroker.id) {
-        lines.push(`Подал координатор: ${broker.fullName} (${broker.phone})`);
-      }
-      if (agency) {
-        lines.push(`Агентство: ${agency.name} (ИНН ${agency.inn})`);
-      } else {
-        lines.push("Агентство: не привязано");
-      }
-      if (data.comment) {
-        lines.push(``);
-        lines.push(`Комментарий брокера: ${data.comment}`);
-      }
-      console.log(
-        `[handleRule1Or2Alarm] пишу alarm-нота + задача в КЦ-лид ${targetLead.id} (pipeline=${targetLead.pipeline_id} status=${targetLead.status_id})`,
-      );
-      try {
-        await this.amoCrmAdapter.addNoteToLead(targetLead.id, lines.join("\n"));
-        console.log(
-          `[handleRule1Or2Alarm] note записана в лид ${targetLead.id}`,
-        );
-      } catch (e: any) {
-        console.error(
-          `[handleRule1Or2Alarm] note failed для лида ${targetLead.id}:`,
-          e?.message || e,
-        );
-      }
-
-      // 2026-07-06: КЦ попросил обычную зелёную задачу «Звонок» (taskTypeId=1)
-      // вместо кастомного розового «Аларм» (2393839) — читается легче,
-      // не пугает. Env AMO_ALARM_TASK_TYPE_ID оставлен как override, если
-      // понадобится вернуть красный вид.
-      const ALARM_TASK_TYPE_ID = Number(
-        process.env.AMO_ALARM_TASK_TYPE_ID || 1,
-      );
-      const taskText = isDelegatedRefix
-        ? `Делегированная фиксация: ${broker.fullName} (${broker.phone}) оформил уникальность на клиента ${data.fullName} (${data.phone}) на брокера ${responsibleBroker.fullName} (${responsibleBroker.phone}). Проверить, нужно ли вмешательство КЦ.`
-        : isSameBrokerRefix
-          ? `Повторная фиксация тем же брокером — ${responsibleBroker.fullName} (${responsibleBroker.phone}) ещё раз подал клиента ${data.fullName} (${data.phone}). Проверить, нужно ли вмешательство КЦ.`
-          : isRule1
-            ? `Новый брокер на клиенте ${data.fullName} (${data.phone}). Брокер ${responsibleBroker.fullName} (${responsibleBroker.phone}) прикреплён к лиду контактом.`
-            : `Подтвердить уникальность — клиент ${data.fullName} (${data.phone}) уже в активной стадии, новый брокер ${responsibleBroker.fullName} (${responsibleBroker.phone}) пытается зафиксировать.`;
-      try {
-        let leadResponsibleUserId: number | undefined;
-        try {
-          const fullLead = await this.amoCrmAdapter.getLead(targetLead.id);
-          leadResponsibleUserId = (fullLead as any)?.responsible_user_id;
-        } catch (e: any) {
-          console.warn(
-            "[handleRule1Or2Alarm] getLead failed, fallback:",
-            e?.message || e,
-          );
-        }
-        const envFallback = process.env.AMO_DEFAULT_RESPONSIBLE_USER_ID;
-        const taskResponsibleUserId =
-          leadResponsibleUserId ||
-          (envFallback ? Number(envFallback) : undefined);
-        await this.amoCrmAdapter.createTask({
-          text: taskText,
-          entityType: "leads",
-          entityId: targetLead.id,
-          taskTypeId: ALARM_TASK_TYPE_ID,
-          completeTillSec: Math.floor(Date.now() / 1000) + 30 * 60,
-          responsibleUserId: taskResponsibleUserId,
-        });
-      } catch (e: any) {
-        console.error("[handleRule1Or2Alarm] task failed:", e?.message || e);
-      }
-    }
 
     return {
       client,
       status: isRule1 ? "CONDITIONALLY_UNIQUE" : "UNDER_REVIEW",
-      message: existingClient
-        ? `Клиент зафиксирован повторно. КЦ уведомлены о вашем запросе.`
-        : isRule1
-          ? `Клиент зафиксирован. КЦ уведомлены о параллельной фиксации.`
-          : `Клиент требует ручной проверки КЦ. ${amoVerdict.reason}`,
+      message: "Заявка сохранена. Результат проверки уникальности и доставка в amoCRM отслеживаются отдельно.",
     };
   }
 
@@ -1889,6 +1679,7 @@ export class ClientFixationService {
     return {
       clients: clients.map((client) => ({
         ...client,
+        amoDelivery: publicFixationDelivery(client),
         amoSyncError: publicAmoSyncError(client.amoSyncError),
       })),
       total,
@@ -2662,6 +2453,7 @@ export class ClientFixationService {
 
     return {
       ...client,
+      amoDelivery: publicFixationDelivery(client),
       amoSyncError: publicAmoSyncError(client.amoSyncError),
       fixationAgency,
       uniquenessHistory,
@@ -2727,12 +2519,26 @@ export class ClientFixationService {
     const client = await this.prisma.client.findUnique({ where: { id } });
     if (!client) throw new NotFoundException("Client not found");
 
-    const updated = await this.prisma.client.update({
-      where: { id },
-      data: {
-        uniquenessStatus: data.status,
-        uniquenessReason: data.reason,
-      },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.client.update({
+        where: { id },
+        data: {
+          uniquenessStatus: data.status,
+          uniquenessReason: data.reason,
+          uniquenessExpiresAt: data.status === "CONDITIONALLY_UNIQUE"
+            ? new Date(Date.now() + msInDays(UNIQUENESS_DAYS)) : null,
+        },
+      });
+      if (client.fixationRequestId && !fixationDeliveryConfirmed(client)) {
+        await tx.fixationRequest.updateMany({
+          where: { id: client.fixationRequestId, state: { not: "PROCESSING" } },
+          data: { state: "DELIVERY_PENDING", phase: "MUTATING", nextAttemptAt: new Date(), errorCode: "AMO_DELIVERY_UNCONFIRMED" },
+        });
+      }
+      await tx.auditLog.create({ data: {
+        userId: managerId, action: "UNIQUENESS_RESOLVED", entity: "Client", entityId: id,
+        payload: { status: data.status, reason: data.reason, deliveryConfirmed: fixationDeliveryConfirmed(client) },
+      } });
     });
 
     // Notify the broker about the resolution
@@ -2741,14 +2547,22 @@ export class ClientFixationService {
       channel: "SMS",
       subject: "Результат проверки уникальности",
       body: `Решение по клиенту ${client.fullName}: ${data.status === "CONDITIONALLY_UNIQUE" ? "одобрено" : "отклонено"}. ${data.reason}`,
-    });
-
-    await this.logAudit(managerId, "UNIQUENESS_RESOLVED", "Client", id, {
-      status: data.status,
-      reason: data.reason,
-    });
-
-    return { client: updated, message: "Uniqueness conflict resolved" };
+    }).catch(() => console.error("[resolveUniqueness] notification enqueue failed"));
+    if (!readFixationDelivery(client.amoDelivery)) {
+      try {
+        await this.recoverDelivery(id, managerId, "Проверка доставки после ручного решения по уникальности: " + data.reason);
+      } catch (error) {
+        if (!(error instanceof BadRequestException) && !(error instanceof NotFoundException)) throw error;
+        // An unproven legacy POST stays visible in the read-only backlog.
+      }
+    }
+    const updated = await this.reconcileAmoDelivery(id);
+    return {
+      client: { ...updated, amoDelivery: publicFixationDelivery(updated || client) },
+      message: fixationDeliveryConfirmed(updated)
+        ? "Решение сохранено. Передача в amoCRM подтверждена."
+        : "Решение сохранено. Доставка в amoCRM ещё проверяется; заявка остаётся в очереди передачи.",
+    };
   }
 
   async quickFix(data: {

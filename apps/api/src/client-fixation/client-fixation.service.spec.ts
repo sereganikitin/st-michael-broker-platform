@@ -78,6 +78,7 @@ describe("ClientFixationService amo broker attachment", () => {
         create: jest.fn(),
       },
       client: {
+        findUnique: jest.fn().mockResolvedValue(null),
         findFirst: jest.fn(),
         findMany: jest.fn().mockResolvedValue([]),
         create: jest.fn(),
@@ -597,7 +598,7 @@ describe("ClientFixationService amo broker attachment", () => {
     expect(result).toEqual(
       expect.objectContaining({
         client,
-        amoSyncStatus: "SYNCED",
+        amoSyncStatus: "PENDING", // No persisted delivery receipt in this isolated domain fixture.
       }),
     );
     const loggedText = consoleError.mock.calls.flat().join(" ");
@@ -1192,7 +1193,7 @@ describe("ClientFixationService amo broker attachment", () => {
 
       await expect(
         service.fixClient(broker.id, fixRequest, assertAmoCreateLeaseOwned),
-      ).resolves.toBe(alarmResult);
+      ).resolves.toMatchObject(alarmResult);
 
       expect(amo.checkUniqueness).toHaveBeenCalledTimes(2);
       expect(sleepSpy).toHaveBeenCalledTimes(1);
@@ -1274,7 +1275,7 @@ describe("ClientFixationService amo broker attachment", () => {
 
       await expect(
         service.fixClient(broker.id, fixRequest, assertAmoCreateLeaseOwned),
-      ).resolves.toBe(alarmResult);
+      ).resolves.toMatchObject(alarmResult);
 
       expect(amo.checkUniqueness).toHaveBeenCalledTimes(2);
       expect(sleepSpy).toHaveBeenCalledTimes(1);
@@ -1411,7 +1412,7 @@ describe("ClientFixationService amo broker attachment", () => {
       expect.objectContaining({
         client: newClient,
         status: "UNDER_REVIEW",
-        amoSyncStatus: "SYNCED",
+        amoSyncStatus: "PENDING",
       }),
     );
     expect(prisma.auditLog.create).not.toHaveBeenCalledWith({
@@ -1598,7 +1599,7 @@ describe("ClientFixationService amo broker attachment", () => {
     expect(result).toEqual(
       expect.objectContaining({
         client: newClient,
-        amoSyncStatus: "SYNCED",
+        amoSyncStatus: "PENDING",
       }),
     );
   });
@@ -1829,7 +1830,7 @@ describe("ClientFixationService amo broker attachment", () => {
         expect.objectContaining({
           client,
           status: "CONDITIONALLY_UNIQUE",
-          amoSyncStatus: "SYNCED",
+          amoSyncStatus: "PENDING",
           agencyWarning: AGENCY_INN_INVALID_WARNING,
         }),
       );

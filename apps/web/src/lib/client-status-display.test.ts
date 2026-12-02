@@ -80,5 +80,27 @@ test('missing or invalid dates are not fabricated', () => {
 });
 test('staff application contract carries fixation evidence without overwriting uniqueness', () => {
   const source = readFileSync(resolve(__dirname, '../../../api/src/admin/admin.service.ts'), 'utf8');
-  assert.match(source, /extra: \{ project: c\.project, uniquenessStatus: c\.uniquenessStatus, fixationStatus: c\.fixationStatus, fromAmoSync \}/);
+  assert.match(source, /extra: \{ project: c\.project, uniquenessStatus: c\.uniquenessStatus, fixationStatus: c\.fixationStatus, fromAmoSync, amoDelivery: publicFixationDelivery\(c\) \}/);
+});
+
+test('an explicit pending receipt takes priority over the legacy SYNCED default and manual approval', () => {
+  const client = { uniquenessStatus: 'CONDITIONALLY_UNIQUE', fixationStatus: 'FIXED', amoSyncStatus: 'SYNCED', amoDelivery: { version: 1, kind: 'LEAD', state: 'PENDING' } };
+  assert.equal(clientTransferUnconfirmed(client), true);
+  assert.notEqual(clientStatusDisplay(client).label, 'Уникален');
+  const html = renderToStaticMarkup(createElement(ClientAmoTransferStatus, { client }));
+  assert.match(html, /Передача в amoCRM проверяется/);
+  assert.doesNotMatch(html, />Передан в amoCRM</);
+});
+
+test('a verified review task confirms transport without implying a new lead or unique client', () => {
+  const client = { uniquenessStatus: 'UNDER_REVIEW', amoSyncStatus: 'SYNCED', amoDelivery: { version: 1, kind: 'REVIEW_TASK', state: 'CONFIRMED' } };
+  assert.equal(clientStatusDisplay(client).label, 'На проверке');
+  assert.equal(clientTransferUnconfirmed(client), false);
+  assert.match(renderToStaticMarkup(createElement(ClientAmoTransferStatus, { client })), /Задача на проверку создана в amoCRM/);
+});
+
+test('uncertain delivery keeps a separate reconciliation notice after rejection', () => {
+  const client = { uniquenessStatus: 'REJECTED', amoSyncStatus: 'SYNCED', amoDelivery: { version: 1, kind: 'REVIEW_TASK', state: 'UNCERTAIN' } };
+  assert.equal(clientStatusDisplay(client).label, 'Не уникален');
+  assert.match(renderToStaticMarkup(createElement(ClientAmoTransferStatus, { client })), /Передача требует сверки/);
 });

@@ -14,6 +14,9 @@ type Request = {
   submittedBy?: { id: string; fullName: string };
   responsibleBroker?: { id: string; fullName: string } | null;
   agency?: { id: string; name: string } | null;
+  uniquenessStatus?: string | null;
+  delivery?: { state: string; kind: string } | null;
+  delayedMinutes?: number;
 };
 
 export function FixationRequests({
@@ -94,6 +97,13 @@ export function FixationRequests({
               {row.fullName} · {new Date(row.createdAt).toLocaleString("ru-RU")}
             </p>
             <p className="text-sm text-text-muted">{row.message}</p>
+            {row.uniquenessStatus && <p className="text-sm text-text-muted">
+              Решение об уникальности: {({ CONDITIONALLY_UNIQUE: 'Уникален', UNDER_REVIEW: 'На проверке', REJECTED: 'Не уникален', EXPIRED: 'Срок истёк' } as Record<string, string>)[row.uniquenessStatus] || row.uniquenessStatus}.
+              {' '}Доставка: {row.delivery?.state === 'CONFIRMED' ? (row.delivery.kind === 'REVIEW_TASK' ? 'задача подтверждена в amoCRM' : 'подтверждена в amoCRM') : 'ещё не подтверждена'}.
+            </p>}
+            {asStaff && <p className="text-xs text-text-muted">
+              Ответственный брокер: {row.responsibleBroker?.fullName || 'Требуется проверка назначения'} · Ожидание: {row.delayedMinutes || 0} мин.
+            </p>}
             {row.submittedBy && row.responsibleBroker && row.submittedBy.id !== row.responsibleBroker.id && (
               <p className="text-sm text-text-muted mt-1">
                 Подал: {row.submittedBy.fullName} · Ответственный брокер: {row.responsibleBroker.fullName}

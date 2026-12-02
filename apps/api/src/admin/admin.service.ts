@@ -7,6 +7,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaClient } from '@st-michael/database';
+import { isNonBlockingArchive, publicFixationDelivery } from '../client-fixation/fixation-delivery';
 import { InjectQueue } from '@nestjs/bull';
 import type { Queue } from 'bull';
 import * as XLSX from 'xlsx';
@@ -1914,7 +1915,7 @@ export class AdminService {
         // Never return a raw amo/WAF response. Legacy rows can contain HTML
         // and the original request URL may include the client's phone number.
         amoSyncError: publicAmoSyncError(c.amoSyncError),
-        extra: { project: c.project, uniquenessStatus: c.uniquenessStatus, fixationStatus: c.fixationStatus, fromAmoSync },
+        extra: { project: c.project, uniquenessStatus: c.uniquenessStatus, fixationStatus: c.fixationStatus, fromAmoSync, amoDelivery: publicFixationDelivery(c) },
       });
     }
     for (const m of meetings as any[]) {
@@ -2187,6 +2188,7 @@ export class AdminService {
     const conflicts = await this.prisma.client.findMany({
       where: { uniquenessStatus: 'UNDER_REVIEW' },
       include: {
+        responsibleBroker: { select: { id: true, fullName: true, phone: true } },
         broker: { select: { id: true, fullName: true, phone: true } },
         deals: { select: { id: true, status: true, amount: true } },
       },
@@ -2199,6 +2201,7 @@ export class AdminService {
         const others = await this.prisma.client.findMany({
           where: { phone: c.phone, id: { not: c.id } },
           include: {
+            responsibleBroker: { select: { id: true, fullName: true, phone: true } },
             broker: { select: { id: true, fullName: true, phone: true } },
             meetings: { select: { id: true, status: true, date: true } },
             deals: { select: { id: true, status: true, amount: true } },
@@ -2214,11 +2217,16 @@ export class AdminService {
             uniquenessReason: c.uniquenessReason,
             createdAt: c.createdAt,
             broker: c.broker,
+            responsibleBroker: c.responsibleBroker || c.broker,
+            delivery: publicFixationDelivery(c),
             dealsCount: c.deals.length,
           },
           existingClaims: others.map((o) => ({
             id: o.id,
             broker: o.broker,
+            responsibleBroker: o.responsibleBroker || o.broker,
+            isNonBlockingArchive: isNonBlockingArchive(o),
+            canBlock: !isNonBlockingArchive(o) && (o.fixationStatus === 'FIXED' || o.meetings.some((m) => m.status === 'COMPLETED')),
             uniquenessStatus: o.uniquenessStatus,
             uniquenessExpiresAt: o.uniquenessExpiresAt,
             fixationStatus: o.fixationStatus,
@@ -2226,7 +2234,7 @@ export class AdminService {
             createdAt: o.createdAt,
             meetingsCount: o.meetings.length,
             dealsCount: o.deals.length,
-            hasActiveDeal: o.deals.some((d) => ['PENDING', 'SIGNED', 'PAID'].includes(d.status as any)),
+            hasActiveDeal: o.deals.some((d) => ['PENDING', 'SIGNED', 'PAID', 'COMMISSION_PAID'].includes(d.status as any)),
           })),
         };
       })
