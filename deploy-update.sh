@@ -1069,6 +1069,32 @@ echo "    ✓ Миграции применены до замены API"
 # restarts need a separate maintenance window and must not cause surprise
 # downtime during an application release.
 verify_production_compose_override
+if [ "$PREVIOUS_DEPLOY_SHA" = "b3e14071d8e093e47c0e6e9bb412d3959e06871c" ]; then
+    # One-time handover from #844. First check while serving traffic. Then
+    # freeze its only writer and recheck so a request cannot slip into the gap.
+    # Keep a reference to the exact container in case we have to resume it.
+    rollback844_api=$(docker inspect --format '{{.Id}}' st-michael-api)
+    check_rollback844_queue() {
+        local counts
+        counts=$(docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5000' \
+            st-michael-postgres psql -X -v ON_ERROR_STOP=1 -AtF '|' -U postgres -d broker_platform \
+            < "$RELEASE_CONTEXT/scripts/rollback-844-queue-check.sql") || return 1
+        echo "Rollback #844: unfinished receipts|mutating requests: $counts"
+        [ "$counts" = '0|0' ]
+    }
+    check_rollback844_queue || { echo 'Current API remains active; delivery work needs review.'; exit 1; }
+    # Stop and restart by immutable ID; normal readiness/rollback takes over
+    # once Compose replaces the old container. A failed gate resumes it.
+    resume_844_if_stopped() {
+        if [ "$(docker inspect --format '{{.State.Status}}' "$rollback844_api" 2>/dev/null || true)" = exited ]; then
+            docker start "$rollback844_api" >/dev/null
+        fi
+    }
+    trap 'resume_844_if_stopped; cleanup_temporary_files' EXIT
+    docker stop --time 30 "$rollback844_api" >/dev/null
+    [ "$(docker inspect --format '{{.State.Status}}' "$rollback844_api")" = exited ]
+    check_rollback844_queue
+fi
 if ! target_compose up -d --no-deps api web; then
     fail_after_rollout "Application container replacement failed."
 fi

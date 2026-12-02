@@ -9,7 +9,6 @@ import {
 import { Cron } from "@nestjs/schedule";
 import { PrismaClient } from "@st-michael/database";
 import { randomUUID } from "node:crypto";
-import { fixationDeliveryConfirmed, publicFixationDelivery } from "./fixation-delivery";
 import { resolveFixationBrokers } from "./fixation-assignment";
 import { ClientFixationService } from "./client-fixation.service";
 import {
@@ -167,13 +166,11 @@ export class FixationRequestService {
       orderBy: { updatedAt: "asc" },
       take: 50,
     });
-    const views = await this.views(rows);
-    return rows.map((row, index) => ({
-      ...views[index],
+    return rows.map((row) => ({
+      ...this.view(row),
       actorId: row.actorId,
       errorCode: row.errorCode,
       canRetryCheck: row.state === "NEEDS_REVIEW" && row.phase === "CHECKING",
-      delayedMinutes: Math.max(0, Math.floor((Date.now() - row.createdAt.getTime()) / 60_000)),
     }));
   }
 
@@ -205,7 +202,7 @@ export class FixationRequestService {
   }
 
   private async views(rows: any[]) {
-    const completed = rows;
+    const completed = rows.filter((row) => row.state === "COMPLETED");
     const ids = completed
       .map((row) => row.result?.client?.id)
       .filter((id): id is string => typeof id === "string");
@@ -219,7 +216,7 @@ export class FixationRequestService {
               { fixationRequestId: { in: completed.map((row) => row.id) } },
             ],
           },
-          select: { id: true, fixationRequestId: true, uniquenessStatus: true, amoDelivery: true, amoLeadId: true },
+          select: { id: true, fixationRequestId: true, uniquenessStatus: true },
         })
       : [];
     const byId = new Map(clients.map((client) => [client.id, client]));
@@ -282,7 +279,7 @@ export class FixationRequestService {
 
   private view(
     row: any,
-    currentClient?: any,
+    currentClient?: { id: string; uniquenessStatus: string },
   ) {
     const messages: Record<string, string> = {
       PENDING: "Заявка принята. Проверка начнётся автоматически.",
@@ -312,21 +309,15 @@ export class FixationRequestService {
       REJECTED: "Не уникален",
       EXPIRED: "Срок фиксации истёк",
     };
-    const confirmed = fixationDeliveryConfirmed(currentClient);
-    const delivery = publicFixationDelivery(currentClient || {});
-    const uniquenessStatus = currentClient?.uniquenessStatus || result?.status;
-    const state = row.state === "COMPLETED" && !confirmed ? "DELIVERY_PENDING" : row.state;
     return {
       requestId: row.id,
-      requestState: state,
-      status: state === "COMPLETED" ? result?.status || uniquenessStatus : "ACCEPTED",
-      uniquenessStatus: uniquenessStatus || null,
-      delivery,
+      requestState: row.state,
+      status: result?.status || "ACCEPTED",
       ...(result?.client?.id ? { client: { id: result.client.id } } : {}),
       ...(result?.agencyWarning ? { agencyWarning: result.agencyWarning } : {}),
-      message: state === "COMPLETED" && labels[uniquenessStatus]
-        ? `Передача в amoCRM подтверждена. Результат проверки: «${labels[uniquenessStatus]}».`
-        : messages[state] || messages.NEEDS_REVIEW,
+      message: labels[result?.status]
+        ? `Заявка обработана. Результат проверки: «${labels[result.status]}».`
+        : messages[row.state] || messages.NEEDS_REVIEW,
       fullName: row.payload?.fullName,
       project: row.payload?.project,
       createdAt: row.createdAt,
@@ -480,19 +471,19 @@ export class FixationRequestService {
           );
         },
       );
-      // A local verdict (including manual approval) is not a delivery receipt.
-      // Re-read persisted evidence: the domain's response can predate its CAS.
-      const current = await this.deliveryClient(row, result);
-      const confirmed = fixationDeliveryConfirmed(current);
       await this.prisma.fixationRequest.updateMany({
         where: owned,
         data: {
-          state: confirmed ? "COMPLETED" : "DELIVERY_PENDING",
+          state: ["FAILED", "PENDING"].includes(result?.amoSyncStatus)
+            ? "DELIVERY_PENDING"
+            : "COMPLETED",
           result: json(result),
           ...(result?.client?.fixationAgencyId
             ? { fixationAgencyId: result.client.fixationAgencyId }
             : {}),
-          errorCode: confirmed ? null : "AMO_DELIVERY_UNCONFIRMED",
+          errorCode: ["FAILED", "PENDING"].includes(result?.amoSyncStatus)
+            ? "AMO_DELIVERY_UNCONFIRMED"
+            : null,
           leaseToken: null,
           leaseUntil: null,
           nextAttemptAt: new Date(Date.now() + 60_000),
@@ -531,9 +522,10 @@ export class FixationRequestService {
   private async reconcileDelivery(row: any) {
     // Never rerun fixClient after it may have created a lead. Existing reviewed
     // delivery recovery (or an exact manual link) owns the CRM reconciliation.
-    let client = await this.deliveryClient(row, row.result);
-    if (client) client = await this.fixation.reconcileAmoDelivery(client.id);
-    const linked = fixationDeliveryConfirmed(client);
+    const client = await this.prisma.client.findUnique({
+      where: { fixationRequestId: row.id },
+    });
+    const linked = client?.amoLeadId && client.amoSyncStatus === "SYNCED";
     await this.prisma.fixationRequest.updateMany({
       where: { id: row.id, state: row.state, updatedAt: row.updatedAt },
       data: {
@@ -552,16 +544,5 @@ export class FixationRequestService {
           : {}),
       },
     });
-  }
-
-  private async deliveryClient(row: any, result: any) {
-    const owned = await this.prisma.client.findUnique({ where: { fixationRequestId: row.id } });
-    if (owned) return owned;
-    // Same-actor resubmission can refer to a previously created linked card.
-    const previous = result?.client?.id
-      ? await this.prisma.client.findUnique({ where: { id: result.client.id } }) : null;
-    return previous?.brokerId === row.actorId
-      && (previous.responsibleBrokerId || previous.brokerId) === row.responsibleBrokerId
-      ? previous : null;
   }
 }

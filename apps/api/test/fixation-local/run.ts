@@ -156,7 +156,6 @@ async function main() {
     await db.brokerAgency.create({ data: { brokerId: broker.id, agencyId: agency.id, isPrimary: true } });
     const adminService = Object.create(AdminService.prototype) as AdminService;
     (adminService as any).prisma = db;
-    (adminService as any).amo = context.amo;
     const authProfile = Object.create(AuthService.prototype) as AuthService;
     (authProfile as any).prisma = db;
     const module = await Test.createTestingModule({
@@ -269,9 +268,6 @@ async function main() {
         (await api("/clients/fixation-requests/admin/queue")).status,
         403,
       );
-      assert.equal((await api("/clients/delivery-backlog")).status, 403);
-      assert.equal((await api("/clients/delivery-backlog", undefined, manager)).status, 200);
-      assert.equal((await api(`/clients/${randomUUID()}/recover-delivery`, { reason: "Synthetic unauthorized recovery attempt" })).status, 403);
       assert.equal(
         (
           await api(
@@ -484,13 +480,13 @@ async function main() {
       });
       crm.scenarios.set(data.phone, { exceptionLead: oldId });
       const request = await outbox.submit(broker.id, data, randomUUID());
-      crm.loseNextTaskResponse();
       await outbox.process(request.requestId);
       const row = await db.client.findUniqueOrThrow({
         where: { fixationRequestId: request.requestId },
       });
       assert.equal(row.uniquenessStatus, "UNDER_REVIEW");
       assert(row.amoLeadId);
+      crm.loseNextTaskResponse();
       await Promise.allSettled([
         context.reviewTasks.ensureForLead(Number(row.amoLeadId)),
         context.reviewTasks.ensureForLead(Number(row.amoLeadId)),

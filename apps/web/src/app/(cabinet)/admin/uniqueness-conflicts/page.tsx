@@ -8,7 +8,6 @@
 
 import { useEffect, useState } from 'react';
 import { apiGet, apiPatch } from '@/lib/api';
-import { FixationDeliveryBacklog } from '@/components/FixationDeliveryBacklog';
 import AmoHealthBanner from '@/components/AmoHealthBanner';
 import { useAuth } from '@/lib/auth';
 import { AlertTriangle, CheckCircle2, XCircle, User, Phone, Calendar, Building } from 'lucide-react';
@@ -24,8 +23,6 @@ type ExistingClaim = {
   meetingsCount: number;
   dealsCount: number;
   hasActiveDeal: boolean;
-  isNonBlockingArchive?: boolean;
-  canBlock?: boolean;
 };
 
 type Conflict = {
@@ -38,7 +35,6 @@ type Conflict = {
     createdAt: string;
     broker: { id: string; fullName: string; phone: string } | null;
     dealsCount: number;
-    responsibleBroker?: { fullName: string; phone: string } | null;
   };
   existingClaims: ExistingClaim[];
 };
@@ -79,8 +75,8 @@ export default function UniquenessConflictsPage() {
     setResolving(clientId);
     setMsg('');
     try {
-      const result = await apiPatch<{ message: string }>(`/clients/${clientId}/resolve`, { status, reason });
-      setMsg(result.message);
+      await apiPatch(`/clients/${clientId}/resolve`, { status, reason });
+      setMsg(status === 'CONDITIONALLY_UNIQUE' ? 'Одобрено — фиксация подтверждена' : 'Отклонено');
       setReasons((r) => { const n = { ...r }; delete n[clientId]; return n; });
       load();
       setTimeout(() => setMsg(''), 3000);
@@ -102,7 +98,6 @@ export default function UniquenessConflictsPage() {
       </p>
 
       <AmoHealthBanner />
-      <FixationDeliveryBacklog />
 
       {msg && (
         <div className="mb-4 p-3 bg-info/20 text-info rounded text-sm">{msg}</div>
@@ -140,13 +135,12 @@ export default function UniquenessConflictsPage() {
                   <div className="text-xs uppercase text-text-muted mb-2">Брокер-инициатор (новая фиксация)</div>
                   <div className="font-medium">{cl.broker?.fullName || '—'}</div>
                   <div className="text-sm text-text-muted">{cl.broker?.phone || ''}</div>
-                  <div className="text-sm mt-2">Ответственный брокер: {cl.responsibleBroker?.fullName || cl.broker?.fullName || '—'}</div>
                   <div className="text-xs text-text-muted mt-2">Сделок у этого клиента: {cl.dealsCount}</div>
                 </div>
 
                 <div className="bg-surface-secondary p-3 rounded">
                   <div className="text-xs uppercase text-text-muted mb-2">
-                    Записи с тем же телефоном ({c.existingClaims.length})
+                    Конкурирующие записи ({c.existingClaims.length})
                   </div>
                   {c.existingClaims.length === 0 && (
                     <div className="text-sm text-text-muted">Других записей нет — проверьте причину UNDER_REVIEW.</div>
@@ -155,7 +149,6 @@ export default function UniquenessConflictsPage() {
                     {c.existingClaims.map((ex) => (
                       <div key={ex.id} className="text-sm border-t border-border pt-2 first:border-t-0 first:pt-0">
                         <div className="font-medium">{ex.broker?.fullName || '—'}</div>
-                        <div className="text-xs text-text-muted">{ex.isNonBlockingArchive ? 'Исторический архив: сам по себе не блокирует новую заявку' : ex.canBlock ? 'Требуется проверить действующую фиксацию или встречу' : 'Справочная запись: совпадения телефона недостаточно для отказа'}</div>
                         <div className="text-xs text-text-muted">{ex.broker?.phone || ''}</div>
                         <div className="text-xs text-text-muted mt-1 flex flex-wrap gap-x-3">
                           <span>Статус: {ex.uniquenessStatus}</span>
