@@ -144,6 +144,7 @@ jobs:
           {
             cat <<'REMOTE_PREFIX'
           set -eEuo pipefail
+          trap 'rc=$?; printf "publication_guard_line=%s status=%s\n" "$LINENO" "$rc" >&2; exit "$rc"' ERR
           umask 077
           export LC_ALL=C GIT_OPTIONAL_LOCKS=0
           deploy_path=$1; source_sha=$2; deployed_sha=$3; mode=$4; plan_hash=$5
