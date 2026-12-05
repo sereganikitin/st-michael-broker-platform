@@ -6414,6 +6414,10 @@ describe("LoyaltyBaseService", () => {
   });
 
   it("deduplicates current relation rows for OUR agency list/detail and exposes bounded PII-free evidence", async () => {
+    // Fixture activity is in Aug/Sep 2026; wall-clock ageing must not change this deduplication assertion.
+    jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate', 'nextTick', 'performance'] });
+    jest.setSystemTime(new Date('2026-09-10T12:00:00Z'));
+    try {
     const prisma = prismaMock();
     const service = new LoyaltyBaseService(prisma);
     const sharedClient = {
@@ -6570,6 +6574,7 @@ describe("LoyaltyBaseService", () => {
         }),
       ]),
     );
+    } finally { jest.useRealTimers(); }
   });
 
   it("applies the OUR agency low-signal visibility rule, supports All, and fails loudly for unavailable fields", async () => {

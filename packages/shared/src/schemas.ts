@@ -230,6 +230,7 @@ export const commissionCalculationDtoSchema = z.object({
   project: z.nativeEnum(Project),
   paymentMode: z.enum(['FULL', 'INSTALLMENT', 'SUBSIDIZED_MORTGAGE']).default('FULL'),
   downPaymentPercent: z.number().min(0).max(100).optional(),
+  throughAggregator: z.boolean().optional(),
 });
 
 // Analytics schemas

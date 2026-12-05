@@ -1,5 +1,7 @@
 'use client';
 
+import { COOPERATION_TERMS, PAYOUT_TEXT } from '@shared/cooperation-terms';
+
 // 2026-09-28: новый лендинг кабинета брокера по макету Figma «Кабинет брокера»
 // (Ринат Габитов), фрейм 1920×7004 (версия от 28.09, вечер). Вёрстка один в один под 1920; ниже 1440
 // страница масштабируется целиком. Мобильная версия — после финальных правок
@@ -63,7 +65,7 @@ const STEPS = [
   { title: 'Проверка на уникальность', text: 'Проверьте клиента в кабинете\nперед сделкой' },
   { title: 'Встреча в офисе продаж', text: 'Запишите клиента на встречу\nв офис продаж' },
   { title: 'Фиксация клиента', text: 'После встречи клиент закреплён\nза вами на 30 дней' },
-  { title: 'Сделка и выплата', text: 'После оплаты клиентом, вознаграждение\nприходит за 7 рабочих дней' },
+  { title: 'Сделка и выплата', text: PAYOUT_TEXT },
 ];
 
 // icon — номер svg в /v2/svg/reason-0N.svg (порядок файлов остался от первой
@@ -77,7 +79,7 @@ const DOW_RU = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
 const DEFAULT_PROMOS = [
   // 23.10 (владелец): «до 6,5%» — максимум по Зорге 9 из условий от 23.10.2026.
   { id: 'default-commission', title: 'Комиссия\nза сделку до 6,5%', imageUrl: '/v2/img/promo-1b.webp' },
-  { id: 'default-payout', title: 'Выплата\nза 7 рабочих дней', imageUrl: '/v2/img/promo-2.webp' },
+  { id: 'default-payout', title: 'Выплата за 7 рабочих дней\nпосле подписания в ЭДО', imageUrl: '/v2/img/promo-2.webp' },
   { id: 'default-fixation', title: 'Клиент закреплён\nза вами на 30 дней', imageUrl: '/v2/img/promo-3b.webp' },
   { id: 'default-tours', title: 'Брокер-туры\nкаждый будний день', imageUrl: '/v2/img/promo-4.webp' },
 ];
@@ -486,7 +488,7 @@ function NewsCarousel({ items }: { items: any[] }) {
 function PromoCarousel({ promos }: { promos: any[] }) {
   // CMS-акции с фото имеют приоритет; без них — четыре типовых слайда
   const withImage = promos.filter((p) => p.imageUrl);
-  const slides: any[] = withImage.length ? withImage : DEFAULT_PROMOS;
+  const slides: any[] = withImage.length ? withImage : DEFAULT_PROMOS.filter(p => p.id !== 'default-commission' || new Date() <= new Date(COOPERATION_TERMS.baseRatesUntil));
   const [index, setIndex] = useState(0);
   // 01.10 (владелец): ручной клик по стрелке/точке останавливает автопрокрутку;
   // через 4 с паузы она возобновляется с обычным интервалом 6 с. Каждый клик

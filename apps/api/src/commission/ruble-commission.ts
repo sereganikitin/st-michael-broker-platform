@@ -1,26 +1,13 @@
-/** Current published cooperation terms; historical sqm policies are intentionally separate. */
-export const RUB_COMMISSION_MARKER = 'SALES_RUB_2026';
-// 2026-10-23: owner-approved «Условия сотрудничества» PDF. Zorge 9 now has its
-// own base rates (5,5%; installment threshold 30%), Квартал Серебряный Бор is
-// unchanged. The accumulative bonus scale is the same for both projects.
-export const RUB_TERMS_SOURCE_SHA256 = '18e988f20f531286726952be5dcb3a7ef8f6052e0fc42318a7dee84a6db450a1';
-export const RUB_TERMS_SOURCE_URL = '/files/cooperation/cooperation-terms-2026-10-23-18e988f20f531286.pdf';
-// Activation is prospective: do not recalculate contracts preceding this release.
-export const RUB_DISPLAY_START = new Date('2026-10-10T21:00:00.000Z');
-export const RUB_DISPLAY_END = new Date('2027-01-31T20:59:59.999Z');
+import { COOPERATION_TERMS, publishedPaymentRatesText, LOYALTY_TEXT, TERMS_PERIOD_TEXT, SILVER_SUBSIDY_NOTE } from '@st-michael/shared';
 
+export const RUB_COMMISSION_MARKER = 'SALES_RUB_2026'; // wire compatibility; period comes from the manifest
+export const RUB_TERMS_SOURCE_SHA256 = COOPERATION_TERMS.sourceSha256;
+export const RUB_TERMS_SOURCE_URL = COOPERATION_TERMS.sourceUrl;
+export const RUB_DISPLAY_START = new Date(COOPERATION_TERMS.publishedAt);
+export const RUB_DISPLAY_END = new Date(COOPERATION_TERMS.baseRatesUntil);
 export type RubleProject = 'ZORGE9' | 'SILVER_BOR';
 export const RUBLE_PROJECTS: readonly RubleProject[] = ['ZORGE9', 'SILVER_BOR'];
-/** Base rate for 100% payment / standard (non-subsidized) mortgage. */
-export const RUB_FULL_RATE: Record<RubleProject, number> = { ZORGE9: 5.5, SILVER_BOR: 5 };
-const RUB_SUBSIDIZED_MORTGAGE_RATE = 4;
-
-const RUB_DISPLAY_NOTE_TAIL = 'Дополнительно 0,2–1% по общему объёму подписанных договоров в рублях. Повышенная надбавка применяется уже к сделке, достигающей порога. Достигнутый по итогам 2026 года уровень сохраняется до 31.01.2027. Расчёт предварительный; начисления подтверждаются отдельно.';
-const RUB_DISPLAY_NOTES: Record<RubleProject, string> = {
-  ZORGE9: `Полная оплата и стандартная несубсидированная ипотека — 5,5%; рассрочка: ПВ от 30% — 4,5%, ПВ менее 30% — 4%; субсидированная ипотека — 4%. ${RUB_DISPLAY_NOTE_TAIL}`,
-  SILVER_BOR: `Полная оплата и стандартная ипотека — 5%; рассрочка: ПВ >50% — 4,5%, ПВ ≤50% — 4%; субсидированная ипотека — 4%. ${RUB_DISPLAY_NOTE_TAIL}`,
-};
-
+export const RUB_FULL_RATE = COOPERATION_TERMS.fullRate;
 export function isRubleProject(project: unknown): project is RubleProject {
   return project === 'ZORGE9' || project === 'SILVER_BOR';
 }
@@ -35,18 +22,14 @@ export function currentRubleDisplayPolicies(date = new Date()): any[] | null {
     source:'PUBLISHED_COOPERATION_TERMS', sourceName:'Условия сотрудничества ST MICHAEL.pdf', sourceSha256:RUB_TERMS_SOURCE_SHA256,
     sourceUrl:RUB_TERMS_SOURCE_URL,
     levels:RUB_COMMISSION_LEVELS_BY_PROJECT[project], flatRate:null,
-    minRate:RUB_SUBSIDIZED_MORTGAGE_RATE + RUB_BONUS_LEVELS[0][1],
+    minRate:4 + RUB_BONUS_LEVELS[0][1],
     maxRate:RUB_FULL_RATE[project] + RUB_BONUS_LEVELS[RUB_BONUS_LEVELS.length - 1][1],
-    installmentEnabled:true, installmentDiscount:.5, subsidizedMortgageEnabled:true, subsidizedMortgageRate:RUB_SUBSIDIZED_MORTGAGE_RATE,
-    displayNote:RUB_DISPLAY_NOTES[project],
+    installmentEnabled:true, installmentDiscount:.5, subsidizedMortgageEnabled:COOPERATION_TERMS.subsidizedRate[project] !== null, subsidizedMortgageRate:COOPERATION_TERMS.subsidizedRate[project], subsidizedMortgageStatus:project === 'SILVER_BOR' ? 'PENDING_CONFIRMATION' : 'CONFIRMED',
+    displayNote:`${publishedPaymentRatesText(project)} ${LOYALTY_TEXT} ${TERMS_PERIOD_TEXT}`, termsVersion:COOPERATION_TERMS.version, loyaltyEndDate:COOPERATION_TERMS.loyaltyUntil,
     startDate:RUB_DISPLAY_START, endDate:RUB_DISPLAY_END,
   }));
 }
-const RUB_BONUS_LEVELS: ReadonlyArray<readonly [number, number]> = [
-  [0, .2], [150_000_000, .3], [200_000_000, .4], [250_000_000, .5],
-  [300_000_000, .6], [350_000_000, .7], [450_000_000, .8],
-  [550_000_000, .9], [650_000_000, 1],
-];
+const RUB_BONUS_LEVELS = COOPERATION_TERMS.bonusLevels;
 export function rubleCommissionLevels(project: RubleProject) {
   return RUB_BONUS_LEVELS.map(([minSalesRub, bonusRate], index) => ({
     level: `RUB_${index}`, basis: RUB_COMMISSION_MARKER, minSalesRub, bonusRate,
@@ -68,11 +51,11 @@ export function rubleBonus(volume: number): number {
   return [...RUB_BONUS_LEVELS].reverse().find(([minSalesRub]) => volume >= minSalesRub)![1];
 }
 
-/** A calculator quote is for a NEW, not-yet-included contract. January freezes 2026 volume. */
+/** New eligible contracts count throughout the separate loyalty period, including 2027. */
 export function prospectiveRubleBonus(confirmedSalesRub: number, proposedAmount: number, date = new Date()) {
   if (!Number.isFinite(proposedAmount) || proposedAmount <= 0) throw new Error('Invalid proposed amount');
   rubleBonus(confirmedSalesRub); // validates known nonnegative volume
-  const includesProposedDeal = date <= new Date('2026-12-31T20:59:59.999Z');
+  const includesProposedDeal = date >= new Date(COOPERATION_TERMS.loyaltyFrom) && date <= new Date(COOPERATION_TERMS.loyaltyUntil);
   const bonusBasisRub = confirmedSalesRub + (includesProposedDeal ? proposedAmount : 0);
   return { bonusRate:rubleBonus(bonusBasisRub), bonusBasisRub, includesProposedDeal };
 }
@@ -80,7 +63,11 @@ export function prospectiveRubleBonus(confirmedSalesRub: number, proposedAmount:
 export function rublePaymentRate(project: string, paymentMode: string, downPaymentPercent?: number): number {
   if (!isRubleProject(project)) throw new Error('Unsupported project');
   if (paymentMode === 'FULL') return RUB_FULL_RATE[project];
-  if (paymentMode === 'SUBSIDIZED_MORTGAGE') return RUB_SUBSIDIZED_MORTGAGE_RATE;
+  if (paymentMode === 'SUBSIDIZED_MORTGAGE') {
+    const rate = COOPERATION_TERMS.subsidizedRate[project];
+    if (rate === null) throw new Error(SILVER_SUBSIDY_NOTE);
+    return rate;
+  }
   if (paymentMode === 'INSTALLMENT') {
     if (!Number.isFinite(downPaymentPercent) || downPaymentPercent! < 0 || downPaymentPercent! > 100) {
       throw new Error('Specify down payment percentage');
@@ -92,15 +79,15 @@ export function rublePaymentRate(project: string, paymentMode: string, downPayme
   throw new Error('Unsupported payment mode');
 }
 
-/** Read only: include both projects, signed contracts in 2026, and deduplicate amo parent cards. */
+/** Read only: include both projects, signed contracts in the 2026–2027 loyalty period, and deduplicate amo parent cards. */
 export async function confirmedAgencySalesRub(prisma: any, agencyId: string | undefined, date = new Date()): Promise<number | null> {
   if (!agencyId) return null;
-  const cap = new Date(Math.min(date.getTime(), new Date('2026-12-31T20:59:59.999Z').getTime()));
+  const cap = new Date(Math.min(date.getTime(), new Date(COOPERATION_TERMS.loyaltyUntil).getTime()));
   const rows = await prisma.deal.findMany({
     where: {
       agencyId, project: { in: ['ZORGE9', 'SILVER_BOR'] },
       status: { in: ['SIGNED', 'PAID', 'COMMISSION_PAID'] },
-      signedAt: { gte: new Date('2025-12-31T21:00:00.000Z'), lte: cap },
+      signedAt: { gte: new Date(COOPERATION_TERMS.loyaltyFrom), lte: cap },
     },
     select: { id: true, amount: true, contractType: true, amoDealId: true, amoParentDealId: true },
   });

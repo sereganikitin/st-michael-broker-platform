@@ -8,3 +8,4 @@ export * from './types';
 export * from './schemas';
 
 export * from './materials-folder-layout';
+export * from './cooperation-terms';

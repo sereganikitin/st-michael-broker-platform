@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { publishedCommissionCards } from '@shared/cooperation-terms';
 import { apiGet, apiPost } from '@/lib/api';
 import {
   ActiveCommissionPolicy,
@@ -34,16 +35,6 @@ const statusLabels: Record<string, { label: string; cls: string }> = {
   CANCELLED: { label: 'Отменена', cls: 'bg-error/20 text-error' },
 };
 
-// 2026-07-01: карточки условий комиссии теперь тянутся из CMS
-// (commission.cards в /admin/content → «Комиссия»). Если админ не наполнил CMS
-// или запрос упал — используется этот fallback. Иконки/цвета выбираются по
-// индексу карточки из палитры ниже.
-const FALLBACK_COMMISSION_CARDS = [
-  { title: 'Условия выплаты', text: 'Вознаграждение выплачивается после оплаты клиентом в срок, установленный агентским договором.' },
-  { title: 'Квартальный бонус', text: 'При уровне Strong и выше несколько кварталов подряд: +0,1% — +0,15% — +0,2% — +0,25% (максимум). Обнуляется при отсутствии продаж в квартале.' },
-  { title: 'Коммерческие помещения', text: 'Продажа — 3%. Фитнес — 3%. Отдельные здания — 2%. Аренда ритейл — 100% месячного платежа. Аренда фитнес — 50%.' },
-];
-
 // Tailwind не поддерживает динамические классы вида `bg-${color}/10` — все
 // строки должны быть статическими, иначе JIT их не подхватит и стиль пропадёт.
 const CARD_PALETTE = [
@@ -65,6 +56,10 @@ export default function CommissionPage() {
     paymentMode: 'FULL',
   });
   const [calcError, setCalcError] = useState('');
+  const [throughAggregator, setThroughAggregator] = useState(false);
+  const [calculating, setCalculating] = useState(false);
+  const requestId = useRef(0);
+  useEffect(() => { requestId.current++; setCalcResult(null); setCalcError(''); setCalculating(false); }, [calcForm, throughAggregator]);
   // 2026-07-02/03: держим сырой CMS-value; параметры калькулятора и
   // карточки условий вычисляются ниже по selectedProject.
   const [cmsCommission, setCmsCommission] = useState<any>({});
@@ -83,6 +78,7 @@ export default function CommissionPage() {
     if (!commission) return [];
     return (['ZORGE9', 'SILVER_BOR'] as const).map((project) => ({
       project,
+      basis: commission.basis,
       mode: commission?.modes?.[project] === 'FLAT' ? 'FLAT' : 'PROGRESSIVE',
       flatRate: commission?.flatRates?.[project],
       levels: commission?.scales?.[project],
@@ -94,17 +90,13 @@ export default function CommissionPage() {
   // Редакционные карточки остаются в CMS, но числовая карточка условий оплаты
   // всегда генерируется ниже из активной CommissionPolicy.
   const termsCards = useMemo<Array<{ title: string; text: string }>>(() => {
-    if (commission?.basis === 'SALES_RUB_2026') return [
-      { title: 'Условия оплаты', text: `${publishedPaymentRatesText(selectedProject)} К базовой ставке добавляется накопительная надбавка.` },
-      { title: 'Накопительная надбавка', text: 'Общий объём подписанных ДДУ, ПДКП и ДКП агентства по обоим проектам за 2026 год, в рублях. Повышенная надбавка применяется уже к сделке, достигающей следующего порога. Достигнутый по итогам 2026 года уровень сохраняется до 31 января 2027 года. Исторически начисленные комиссии не пересчитываются.' },
-      { title: 'Порядок выплаты при рассрочке', text: publishedInstallmentPayoutText(selectedProject) },
-    ];
+    if (commission?.basis === 'SALES_RUB_2026') return publishedCommissionCards(selectedProject);
     const byProject = cmsCommission?.cardsByProject?.[selectedProject];
     const source = Array.isArray(byProject)
       ? byProject
       : (Array.isArray(cmsCommission?.cards) && cmsCommission.cards.length > 0
           ? cmsCommission.cards
-          : FALLBACK_COMMISSION_CARDS);
+          : [{ title: 'Условия недоступны', text: 'Не удалось получить подтверждённые условия. Обновите страницу или обратитесь к менеджеру.' }]);
     const editorial = source
       .filter((c: any) =>
         c
@@ -123,8 +115,8 @@ export default function CommissionPage() {
     return editorial;
   }, [activeDisplayPolicies, cmsCommission, selectedProject, selectedPaymentTerms, commission?.basis]);
 
-  const installmentEnabled = calculatorPaymentTerms?.installmentEnabled !== false;
-  const subsidizedMortgageEnabled = calculatorPaymentTerms?.subsidizedMortgageEnabled !== false;
+  const installmentEnabled = calculatorPaymentTerms?.installmentEnabled === true;
+  const subsidizedMortgageEnabled = calculatorPaymentTerms?.subsidizedMortgageEnabled === true;
 
   const projectDeals = useMemo(
     () => deals.filter((d) => d.project === selectedProject),
@@ -166,22 +158,26 @@ export default function CommissionPage() {
   const handleCalculate = async (e: React.FormEvent) => {
     e.preventDefault();
     setCalcError('');
+    setCalcResult(null);
+    const id = ++requestId.current;
     const amountNum = Number(calcForm.amount);
     if (!amountNum || amountNum <= 0) {
       setCalcError('Введите сумму сделки');
       return;
     }
+    setCalculating(true);
     try {
       const result = await apiPost('/commission/calculate', {
         amount: amountNum,
         project: calcForm.project,
         paymentMode: calcForm.paymentMode,
         downPaymentPercent: calcForm.downPaymentPercent,
+        throughAggregator,
       });
-      setCalcResult(result);
+      if (id === requestId.current) setCalcResult(result);
     } catch (err: any) {
-      setCalcError(err?.message || 'Ошибка расчёта');
-    }
+      if (id === requestId.current) setCalcError(err?.message || 'Ошибка расчёта');
+    } finally { if (id === requestId.current) setCalculating(false); }
   };
 
   return (
@@ -376,7 +372,7 @@ export default function CommissionPage() {
               <label className="label">Тип оплаты</label>
               <div className="grid grid-cols-1 gap-2">
                 {([
-                  { value: 'FULL',                 label: 'Полная оплата',           enabled: true },
+                  { value: 'FULL',                 label: 'Полная оплата / стандартная ипотека',           enabled: true },
                   { value: 'INSTALLMENT',          label: 'Рассрочка',                enabled: installmentEnabled },
                   { value: 'SUBSIDIZED_MORTGAGE',  label: 'Субсидированная ипотека',  enabled: subsidizedMortgageEnabled },
                 ] as const).filter((opt) => opt.enabled).map((opt) => (
@@ -399,6 +395,8 @@ export default function CommissionPage() {
                 ))}
               </div>
             </div>
+            {calculatorPaymentTerms?.subsidizedMortgageNote && <p className="text-sm text-text-muted">{calculatorPaymentTerms.subsidizedMortgageNote}</p>}
+            {isRuble && <label className="flex gap-2 text-sm"><input type="checkbox" checked={throughAggregator} onChange={(e) => setThroughAggregator(e.target.checked)} />Сделка через агрегатора — без накопительной надбавки</label>}
             {calcError && (
               <div className="p-2 bg-error/10 text-error rounded text-sm">{calcError}</div>
             )}
@@ -408,7 +406,7 @@ export default function CommissionPage() {
                   onChange={(e) => { setCalcForm({ ...calcForm, downPaymentPercent: e.target.value === '' ? undefined : Number(e.target.value) }); setCalcResult(null); }} />
               </div>
             )}
-            <button type="submit" className="btn btn-primary w-full">Рассчитать</button>
+            <button type="submit" disabled={calculating || !commission || commission.basis === 'CURRENT_TERMS_UNAVAILABLE'} className="btn btn-primary w-full">{calculating ? 'Расчёт…' : 'Рассчитать'}</button>
           </form>
 
           {calcResult && (

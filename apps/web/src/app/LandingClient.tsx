@@ -1,5 +1,6 @@
 'use client';
 
+import { LOYALTY_TEXT, PAYOUT_TEXT, publishedCommissionCards } from '@shared/cooperation-terms';
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth';
@@ -1072,7 +1073,7 @@ const DEFAULT_HERO = {
   description: 'Актуальные ставки комиссии по Зорге 9 и Кварталу Серебряный Бор всегда доступны в разделе ниже.',
   stats: [
     { number: '—', label: 'Максимальная ставка по Зорге 9' },
-    { number: '7 дней', label: 'Выплата вознаграждения' },
+    { number: '7 раб. дней', label: 'Выплата после подписания в ЭДО' },
     { number: '30 дней', label: 'Срок уникальности клиента' },
     { number: '2', label: 'Активных проекта' },
   ],
@@ -1114,7 +1115,7 @@ const DEFAULT_ADVANTAGES = {
   items: [
     { title: 'Выделенный отдел партнёров', description: 'Сопровождение на всех этапах сделки.' },
     { title: 'Выделенная линия', description: 'Ответ без ожидания с 9:00 до 21:00.' },
-    { title: 'Быстрые выплаты', description: 'Вознаграждение — до 7 рабочих дней.' },
+    { title: 'Быстрые выплаты', description: PAYOUT_TEXT },
     { title: 'Высокая комиссия', description: 'Актуальные ставки по каждому проекту — одна из лучших программ на рынке.' },
     { title: 'Партнёрство', description: 'Работаем на общий результат.' },
     { title: 'Обучение', description: 'Брокер-туры для быстрого старта продаж.' },
@@ -1130,11 +1131,7 @@ const DEFAULT_COMMISSION = {
   subtitle: 'Актуальная ставка, шкала и условия оплаты для каждого проекта.',
   // Карточки правой колонки — содержание из "Условия вознаграждения.docx"
   // (правка 2026-05-06): 3 ключевых блока. Возврат к ксениным текстам 2026-05-26.
-  cards: [
-    { title: 'Условия выплаты', text: 'Вознаграждение выплачивается в течение 7 рабочих дней после оплаты клиентом.' },
-    { title: 'Квартальный бонус', text: 'Дополнительный рост ставки при уровне Strong+: +0,1% → +0,15% → +0,2% → +0,25%. Ставка увеличивается при стабильных продажах.' },
-    { title: 'Годовой бонус', text: 'За продуктивную работу в течение года: 100 000 ₽ + памятный кубок.' },
-  ],
+  cards: [{ title: 'Условия выплаты', text: PAYOUT_TEXT }, { title: 'Накопительная надбавка', text: LOYALTY_TEXT }],
 };
 const DEFAULT_CONTACT = {
   tag: 'Команда',
@@ -1170,7 +1167,7 @@ const DEFAULT_HOWTO = {
     { num: '01', title: 'Проверка на уникальность', description: 'Проверьте клиента в кабинете перед сделкой.' },
     { num: '02', title: 'Встреча в офисе продаж', description: 'Запишите клиента на встречу в офис продаж.' },
     { num: '03', title: 'Фиксация клиента', description: 'После встречи клиент закреплён за вами на 30 дней — при необходимости можем продлить.' },
-    { num: '04', title: 'Сделка и выплата', description: 'После оплаты клиентом — вознаграждение приходит за 7 рабочих дней.' },
+    { num: '04', title: 'Сделка и выплата', description: PAYOUT_TEXT },
   ],
   footer: 'Агентский договор оформляется при первой сделке',
   ctaText: 'Стать партнёром',
@@ -1623,7 +1620,7 @@ body{background:var(--white);color:var(--black);font-family:'Inter',sans-serif;f
 
         {/* PROJECTS — по правке Рената (2026-05-06):
             - заголовок изменён: "Проекты — одна программа" → "Наш проект"
-              (комиссия суммируется только в рамках одного проекта, не общая)
+              (объём договоров для накопительной надбавки суммируется по обоим проектам)
             - убран фоновой полупрозрачный image на карточках (устарело,
               не несёт смысла, перегружает текст). Карточки чистые.
             - padding-top уменьшен до 36px (правка 2026-05-08): расстояние
@@ -1884,7 +1881,7 @@ body{background:var(--white);color:var(--black);font-family:'Inter',sans-serif;f
                 const byProject = commission?.cardsByProject?.[commissionProject];
                 const isPublished = findActiveCommissionPolicy(activePolicies, commissionProject)?.basis === 'SALES_RUB_2026';
                 const source = isPublished
-                  ? [{ title:'Накопительная надбавка', text:'Объём подписанных ДДУ, ПДКП и ДКП агентства за 2026 год суммируется по обоим проектам в рублях. Повышенная надбавка применяется уже к сделке, достигающей порога. Достигнутый по итогам 2026 года уровень сохраняется до 31 января 2027 года. Предварительные расчёты не изменяют сохранённые начисления.' }]
+                  ? publishedCommissionCards(commissionProject)
                   : Array.isArray(byProject)
                   ? byProject
                   : (commission?.cards || []);

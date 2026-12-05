@@ -34,7 +34,7 @@ test("catalog config and engine are identical to reviewed calculator, with no ed
       import.meta.url,
     ),
     "utf8",
-  );
+  ).replace(/\r\n/g, "\n");
   const script = (id: string) =>
     html.match(
       new RegExp('<script[^>]*id="' + id + '"[^>]*>([\\s\\S]*?)</script>'),
@@ -44,6 +44,7 @@ test("catalog config and engine are identical to reviewed calculator, with no ed
   assert.deepEqual(conditions, expected);
   const actual = fs
     .readFileSync(new URL("./installment-engine.js", import.meta.url), "utf8")
+    .replace(/\r\n/g, "\n")
     .replace(/^\/\/ Generated[^\n]*\n/, "")
     .replace(/\nexport \{[^}]+\};\n$/, "");
   assert.equal(
