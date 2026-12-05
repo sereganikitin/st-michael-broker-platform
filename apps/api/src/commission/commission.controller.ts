@@ -38,6 +38,7 @@ export class CommissionController {
       project: string;
       paymentMode: 'FULL' | 'INSTALLMENT' | 'SUBSIDIZED_MORTGAGE';
       downPaymentPercent?: number;
+      throughAggregator?: boolean;
     };
     return this.commissionService.calculateCommission({ ...data, brokerId: user.id });
   }

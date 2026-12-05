@@ -398,7 +398,7 @@ function CommissionEditor({ content, updateField }: any) {
       <div className="rounded-lg border border-accent/30 bg-accent/10 p-3 text-sm">
         <div className="font-semibold mb-1">Опубликованные условия и начисления разделены</div>
         <p className="text-text-muted mb-2">
-          Текущие публичные ставки и предварительный калькулятор используют опубликованные условия PDF: 5% / 4,5% / 4% плюс рублёвая надбавка 0,2–1%. Исторические политики фактического начисления сохраняются отдельно. Текстовые карточки ниже не изменяют эти проценты.
+          Публичные условия и калькулятор используют единую проверенную редакцию PDF от 20.11.2026. Ставки — до 31.12.2026; лояльность — до 31.12.2027. По субсидированной ипотеке Б37 требуется подтверждение. Загрузка нового PDF сама по себе не обновляет формулы. Карточки ниже показывают действующие условия; для их изменения нужна сверка и выпуск единой редакции калькуляторов. Исторические начисления сохраняются отдельно.
         </p>
         <a className="text-accent font-medium hover:underline" href="/admin/commission-policies">
           Открыть политики фактического начисления →
@@ -440,6 +440,9 @@ function CommissionEditor({ content, updateField }: any) {
           const projectCards: any[] = Array.isArray(cardsByProject[activeProject])
             ? cardsByProject[activeProject]
             : (Array.isArray(cards) ? cards : []); // fallback на старый общий cards
+          if (content.termsManagedBy === 'REVIEWED_PDF_MANIFEST') return projectCards.map((card: any, i: number) => (
+            <div key={i} className="rounded border border-border p-3 mb-2"><h4 className="font-medium">{card.title}</h4><p className="text-sm text-text-muted">{card.text}</p></div>
+          ));
           const setProjectCards = (next: any[]) => {
             updateField('commission', 'cardsByProject', { ...cardsByProject, [activeProject]: next });
           };

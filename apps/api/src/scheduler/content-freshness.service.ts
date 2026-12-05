@@ -3,6 +3,10 @@ import { Cron } from '@nestjs/schedule';
 import { PrismaClient } from '@st-michael/database';
 import { CatalogService } from '../catalog/catalog.service';
 import { OpsAlertService } from '../ops-alert/ops-alert.service';
+import { COOPERATION_TERMS, TERMS_REFRESH_CHECKLIST } from '@st-michael/shared';
+import { createHash } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 
 const MONTHS = ['январ', 'феврал', 'март', 'апрел', 'май', 'июн', 'июл', 'август', 'сентябр', 'октябр', 'ноябр', 'декабр'];
 export function moscowCalendar(now: Date) {
@@ -30,7 +34,7 @@ export function conditionsWarning(names: string[], now: Date): string | null {
   if (!current && !next && periods.some(p => p.month))
     return 'В названии опубликованных условий указан другой месяц. Проверьте срок внутри PDF и публикацию новой редакции. Название само по себе не подтверждает прекращение условий.';
   if (calendar.daysLeft <= 5 && !next)
-    return 'До конца месяца осталось не более 5 дней. Подготовьте и опубликуйте условия на следующий месяц; проверьте даты внутри PDF, не только название.';
+    return `До конца месяца осталось не более 5 дней. Подготовьте и опубликуйте условия на следующий месяц; проверьте даты внутри PDF, не только название. ${TERMS_REFRESH_CHECKLIST}`;
   if (!periods.some(p => p.month))
     return 'Месяц действия опубликованных условий не указан в названии. Проверьте срок внутри PDF и укажите месяц/год редакции в CMS.';
   return null;
@@ -87,9 +91,24 @@ export class ContentFreshnessService {
   }
 
   private async documentWarning(now: Date): Promise<string | null> {
-    const docs = await this.prisma.document.findMany({ where: { category: 'cooperation', isPublic: true }, select: { name: true } });
-    const names = docs.map(d => d.name).filter(name => /условия\s+сотрудничества|условия\s+вознаграждения/i.test(name));
-    return conditionsWarning(names, now);
+    const docs = await this.prisma.document.findMany({ where: { category: 'cooperation', isPublic: true }, select: { name: true, fileUrl: true } });
+    const terms = docs.filter(d => /условия\s+сотрудничества|условия\s+вознаграждения/i.test(d.name));
+    if (now < new Date(COOPERATION_TERMS.publishedAt)) return conditionsWarning(terms.map(d => d.name), now);
+    if (terms.length !== 1 || terms[0].fileUrl !== COOPERATION_TERMS.sourceUrl)
+      return `Опубликованный PDF условий не совпадает с проверенным источником калькулятора (${COOPERATION_TERMS.version}). ${TERMS_REFRESH_CHECKLIST}`;
+    // Read only the pinned local path, never a URL supplied through CMS.
+    const sourcePath = join(process.env.UPLOADS_DIR || '/app/uploads', COOPERATION_TERMS.sourceUrl.slice('/files/'.length));
+    try {
+      const info = await stat(sourcePath);
+      if (info.size > 10 * 1024 * 1024) throw new Error('Unexpected terms size');
+      if (createHash('sha256').update(await readFile(sourcePath)).digest('hex') !== COOPERATION_TERMS.sourceSha256)
+        return `Содержимое PDF изменилось без обновления проверенных условий калькулятора. ${TERMS_REFRESH_CHECKLIST}`;
+    } catch { return `Файл проверенных условий недоступен. Сверка PDF и калькулятора не выполнена. ${TERMS_REFRESH_CHECKLIST}`; }
+    if (now > new Date(COOPERATION_TERMS.baseRatesUntil))
+      return `Истёк срок базовых ставок комиссии (31.12.2026). Срок программы лояльности не продлевает ставки. ${TERMS_REFRESH_CHECKLIST}`;
+    if (moscowCalendar(now).daysLeft <= 5)
+      return `До конца месяца осталось не более 5 дней. Проверьте и опубликуйте следующую редакцию условий. ${TERMS_REFRESH_CHECKLIST}`;
+    return null;
   }
 
   private async notify(kind: string, warning: string | null, now: Date) {

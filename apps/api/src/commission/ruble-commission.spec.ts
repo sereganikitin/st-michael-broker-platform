@@ -2,13 +2,13 @@ import { confirmedAgencySalesRub, currentRubleDisplayPolicies, isRublePolicy, pr
 import { CommissionService, rateForWithPolicy } from './commission.service';
 
 describe('Published ruble commission rules', () => {
-  beforeEach(() => { jest.useFakeTimers(); jest.setSystemTime(new Date('2026-10-23T14:00:00Z')); });
+  beforeEach(() => { jest.useFakeTimers(); jest.setSystemTime(new Date('2026-12-05T14:00:00Z')); });
   afterEach(() => jest.useRealTimers());
   it.each([[0,.2],[149999999,.2],[150000000,.3],[200000000,.4],[250000000,.5],[300000000,.6],[350000000,.7],[450000000,.8],[550000000,.9],[650000000,1]])('volume %s -> bonus %s', (volume, bonus) => expect(rubleBonus(volume)).toBe(bonus));
   it.each([NaN, Infinity, -1])('does not invent unknown volume %s', value => expect(() => rubleBonus(value)).toThrow());
   it('Квартал Серебряный Бор keeps 5% and separates down payment at the strict 50% boundary', () => {
     expect(rublePaymentRate('SILVER_BOR', 'FULL')).toBe(5);
-    expect(rublePaymentRate('SILVER_BOR', 'SUBSIDIZED_MORTGAGE')).toBe(4);
+    expect(() => rublePaymentRate('SILVER_BOR', 'SUBSIDIZED_MORTGAGE')).toThrow('требует подтверждения');
     expect(rublePaymentRate('SILVER_BOR', 'INSTALLMENT', 50)).toBe(4);
     expect(rublePaymentRate('SILVER_BOR', 'INSTALLMENT', 50.01)).toBe(4.5);
     expect(() => rublePaymentRate('SILVER_BOR', 'INSTALLMENT')).toThrow();
@@ -22,14 +22,14 @@ describe('Published ruble commission rules', () => {
     expect(() => rublePaymentRate('ZORGE9', 'INSTALLMENT', 101)).toThrow();
     expect(() => rublePaymentRate('OTHER', 'FULL')).toThrow();
   });
-  it('publishes per-project scales and limits from the 2026-10-23 PDF', () => {
+  it('publishes per-project scales and limits from the 2026-11-20 PDF', () => {
     expect(RUB_COMMISSION_LEVELS_BY_PROJECT.ZORGE9.map(level => level.rate)).toEqual([5.7, 5.8, 5.9, 6, 6.1, 6.2, 6.3, 6.4, 6.5]);
     expect(RUB_COMMISSION_LEVELS_BY_PROJECT.SILVER_BOR.map(level => level.rate)).toEqual([5.2, 5.3, 5.4, 5.5, 5.6, 5.7, 5.8, 5.9, 6]);
     const [zorge, silverBor] = currentRubleDisplayPolicies()!;
     expect(zorge).toMatchObject({ project:'ZORGE9', minRate:4.2, maxRate:6.5, sourceSha256:RUB_TERMS_SOURCE_SHA256, sourceUrl:RUB_TERMS_SOURCE_URL });
     expect(silverBor).toMatchObject({ project:'SILVER_BOR', minRate:4.2, maxRate:6 });
-    expect(zorge.displayNote).toMatch(/5,5%.*ПВ от 30% — 4,5%, ПВ менее 30% — 4%/);
-    expect(silverBor.displayNote).toMatch(/— 5%.*ПВ >50% — 4,5%, ПВ ≤50% — 4%/);
+    expect(zorge.displayNote).toMatch(/5,5%.*от 30% включительно — 4,5%; менее 30% — 4%/);
+    expect(silverBor.displayNote).toMatch(/— 5%.*больше 50% — 4,5%; до 50% включительно — 4%/);
   });
   it('does not identify historical sqm policy as the current rule', () => {
     expect(isRublePolicy({ levels: RUB_COMMISSION_LEVELS_BY_PROJECT.ZORGE9 })).toBe(true);
@@ -42,7 +42,7 @@ describe('Published ruble commission rules', () => {
       { id:'c', amount:50000000, contractType:'DKP', amoDealId:3 },
     ]);
     expect(await confirmedAgencySalesRub({ deal: { findMany } }, 'agency', new Date('2027-01-31'))).toBe(150000000);
-    expect(findMany.mock.calls[0][0].where).toMatchObject({ agencyId: 'agency', project: { in: ['ZORGE9','SILVER_BOR'] }, signedAt: { lte: new Date('2026-12-31T20:59:59.999Z') } });
+    expect(findMany.mock.calls[0][0].where).toMatchObject({ agencyId: 'agency', project: { in: ['ZORGE9','SILVER_BOR'] }, signedAt: { lte: new Date('2027-01-31') } });
   });
   it('does not assume agency or incomplete contract values', async () => {
     expect(await confirmedAgencySalesRub({}, undefined)).toBeNull();
@@ -88,18 +88,25 @@ describe('Published ruble commission rules', () => {
     const result = await new CommissionService(prisma as any).calculateCommission({brokerId:'b',project:'ZORGE9',amount:1000000,paymentMode:'FULL'});
     expect(result).toMatchObject({totalSalesRub:149000000,bonusBasisRub:150000000,includesProposedDeal:true,baseRate:5.5,bonusRate:.3,rate:5.8,commission:58000});
   });
-  it('freezes 2026 level in January and does not count the new 2027 contract', async () => {
-    jest.setSystemTime(new Date('2027-01-15T12:00:00Z'));
-    const prisma = {
-      broker:{findUnique:async () => ({brokerAgencies:[{agency:{id:'a',name:'A'}}]})},
-      deal:{findMany:async () => [{id:'d',amount:149000000,contractType:'DDU'}]},
-    };
-    const result = await new CommissionService(prisma as any).calculateCommission({brokerId:'b',project:'SILVER_BOR',amount:1000000,paymentMode:'FULL'});
-    expect(result).toMatchObject({totalSalesRub:149000000,bonusBasisRub:149000000,includesProposedDeal:false,bonusRate:.2,rate:5.2,commission:52000});
-    expect(result.bonusBasisNote).toMatch(/сохранённый уровень/);
+  it('does not extend base rates into 2027 merely because loyalty continues', async () => {
+    jest.setSystemTime(new Date('2027-01-01T00:00:00Z'));
+    await expect(new CommissionService({} as any).calculateCommission({brokerId:'b',project:'SILVER_BOR',amount:1000000,paymentMode:'FULL'})).rejects.toThrow('Срок опубликованных условий закончился');
+    expect(currentRubleDisplayPolicies()).toEqual([]);
+    expect(prospectiveRubleBonus(149000000,1000000).bonusRate).toBe(.3);
+  });
+  it('blocks unconfirmed B37 subsidy instead of silently substituting full-payment rate', async () => {
+    const prisma = { broker: { findUnique: async () => ({brokerAgencies:[]}) } };
+    await expect(new CommissionService(prisma as any).calculateCommission({brokerId:'b',project:'SILVER_BOR',amount:1000000,paymentMode:'SUBSIDIZED_MORTGAGE'})).rejects.toThrow('Отмена программы не подтверждена');
+    expect(currentRubleDisplayPolicies()![1]).toMatchObject({subsidizedMortgageEnabled:false,subsidizedMortgageRate:null,subsidizedMortgageStatus:'PENDING_CONFIRMATION'});
+  });
+  it('never applies loyalty bonus or requires agency volume for an aggregator deal', async () => {
+    const prisma = { broker: { findUnique: async () => ({brokerAgencies:[]}) }, deal: {findMany:jest.fn()} };
+    const result = await new CommissionService(prisma as any).calculateCommission({brokerId:'b',project:'ZORGE9',amount:1000000,paymentMode:'FULL',throughAggregator:true});
+    expect(result).toMatchObject({rate:5.5,baseRate:5.5,bonusRate:0,includesProposedDeal:false,commission:55000});
+    expect(prisma.deal.findMany).not.toHaveBeenCalled();
   });
   it('uses Moscow year boundary, not UTC year boundary, for bonus volume', () => {
-    expect(prospectiveRubleBonus(149000000,1000000,new Date('2026-12-31T20:59:59.999Z')).bonusRate).toBe(.3);
-    expect(prospectiveRubleBonus(149000000,1000000,new Date('2026-12-31T21:00:00Z')).bonusRate).toBe(.2);
+    expect(prospectiveRubleBonus(149000000,1000000,new Date('2027-12-31T20:59:59.999Z')).bonusRate).toBe(.3);
+    expect(prospectiveRubleBonus(149000000,1000000,new Date('2027-12-31T21:00:00Z')).bonusRate).toBe(.2);
   });
 });

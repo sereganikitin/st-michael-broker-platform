@@ -1,3 +1,4 @@
+import { COOPERATION_TERMS, SILVER_SUBSIDY_NOTE, LOYALTY_TEXT } from '@st-michael/shared';
 import { Injectable, Inject, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaClient, CommissionLevel, CommissionMode } from '@st-michael/database';
 import { confirmedAgencySalesRub, currentRubleTerms, isRublePolicy, isRubleProject, prospectiveRubleBonus, RUB_DISPLAY_END, RUB_COMMISSION_LEVELS_BY_PROJECT, RUB_FULL_RATE, rubleBonus, rublePaymentRate } from './ruble-commission';
@@ -206,15 +207,15 @@ export class CommissionService {
       const paid = await this.prisma.deal.findMany({ where: { brokerId, status: { in: ['PAID', 'COMMISSION_PAID'] } }, select: { commissionAmount: true } });
       return {
         basis: 'SALES_RUB_2026', totalSalesRub: salesRub, bonusRate: bonus,
-        volumeNote: salesRub === null ? 'Объём продаж требует сверки: агентство или данные договоров не подтверждены.' : 'По подписанным ДДУ, ПДКП и ДКП агентства в кабинете за 2026 год, по обоим проектам.',
-        isEstimate: true, retentionUntil: '2027-01-31',
+        volumeNote: salesRub === null ? 'Объём продаж требует сверки: агентство или данные договоров не подтверждены.' : 'По подписанным ДДУ, ПДКП и ДКП агентства в кабинете за 2026–2027 годы, по обоим проектам. Требуется сверка исключения сделок через агрегаторов.',
+        isEstimate: true, retentionUntil: '2027-12-31', baseRatesUntil: COOPERATION_TERMS.baseRatesUntil, termsVersion: COOPERATION_TERMS.version, sourceUrl: COOPERATION_TERMS.sourceUrl, sourceSha256: COOPERATION_TERMS.sourceSha256,
         rates: {
           ZORGE9: bonus === null ? null : Math.round((RUB_FULL_RATE.ZORGE9 + bonus) * 100) / 100,
           SILVER_BOR: bonus === null ? null : Math.round((RUB_FULL_RATE.SILVER_BOR + bonus) * 100) / 100,
         },
         modes: { ZORGE9: 'PROGRESSIVE', SILVER_BOR: 'PROGRESSIVE' },
         scales: RUB_COMMISSION_LEVELS_BY_PROJECT,
-        paymentTerms: { ZORGE9: { installmentEnabled: true, subsidizedMortgageEnabled: true }, SILVER_BOR: { installmentEnabled: true, subsidizedMortgageEnabled: true } },
+        paymentTerms: { ZORGE9: { installmentEnabled: true, subsidizedMortgageEnabled: true, subsidizedMortgageRate: 4 }, SILVER_BOR: { installmentEnabled: true, subsidizedMortgageEnabled: false, subsidizedMortgageRate: null, subsidizedMortgageStatus: 'PENDING_CONFIRMATION', subsidizedMortgageNote: SILVER_SUBSIDY_NOTE } },
         totalEarned: paid.reduce((sum, item) => sum + Number(item.commissionAmount), 0),
         agency: primaryAgency ? { id: primaryAgency.id, name: primaryAgency.name, inn: primaryAgency.inn } : null,
       };
@@ -348,6 +349,7 @@ export class CommissionService {
     paymentMode: 'FULL' | 'INSTALLMENT' | 'SUBSIDIZED_MORTGAGE';
     downPaymentPercent?: number;
     brokerId: string;
+    throughAggregator?: boolean;
   }) {
     if (new Date() > RUB_DISPLAY_END) throw new BadRequestException('Срок опубликованных условий закончился. Требуется актуальная редакция комиссии.');
     // 2026-07-01: раньше калькулятор требовал agencyInn в форме. Теперь
@@ -369,19 +371,21 @@ export class CommissionService {
     // Условия оплаты теперь являются частью активной CommissionPolicy.
     // CMS остаётся только fallback для старых политик с null в новых полях.
     if (currentRubleTerms()) {
-      const salesRub = await confirmedAgencySalesRub(this.prisma, agency?.id);
+      if (data.project === 'SILVER_BOR' && data.paymentMode === 'SUBSIDIZED_MORTGAGE') throw new BadRequestException(SILVER_SUBSIDY_NOTE);
+      const salesRub = data.throughAggregator ? 0 : await confirmedAgencySalesRub(this.prisma, agency?.id);
       if (salesRub === null) throw new BadRequestException('Объём продаж агентства не подтверждён; требуется сверка данных договоров.');
       if (!isRubleProject(data.project)) throw new BadRequestException('Неизвестный проект.');
       let baseRate: number;
       try { baseRate = rublePaymentRate(data.project, data.paymentMode, data.downPaymentPercent); }
       catch { throw new BadRequestException('Укажите первоначальный взнос от 0 до 100% для рассрочки.'); }
-      const { bonusRate, bonusBasisRub, includesProposedDeal } = prospectiveRubleBonus(salesRub, data.amount);
+      const { bonusRate, bonusBasisRub, includesProposedDeal } = data.throughAggregator
+        ? { bonusRate: 0, bonusBasisRub: 0, includesProposedDeal: false }
+        : prospectiveRubleBonus(salesRub, data.amount);
       const rate = Math.round((baseRate + bonusRate) * 100) / 100;
       return { amount: data.amount, rate, baseRate, bonusRate, commission: data.amount * rate / 100, paymentMode: data.paymentMode,
         isEstimate:true, mode: 'SALES_RUB_2026', totalSalesRub: salesRub, bonusBasisRub, includesProposedDeal,
-        bonusBasisNote: includesProposedDeal
-          ? 'Надбавка рассчитана с учётом этой новой планируемой сделки, ещё не включённой в накопленный объём 2026 года.'
-          : 'В январе 2027 года применяется сохранённый уровень по итогам 2026 года; сумма новой сделки не увеличивает объём для надбавки.',
+        termsVersion: COOPERATION_TERMS.version, sourceUrl: COOPERATION_TERMS.sourceUrl, throughAggregator: !!data.throughAggregator,
+        bonusBasisNote: data.throughAggregator ? 'Сделка через агрегатора: накопительная надбавка не применяется, сделка не увеличивает объём.' : `Надбавка рассчитана с учётом этой новой планируемой сделки. Требуется сверка исключения сделок через агрегаторов из накопленного объёма. ${LOYALTY_TEXT}`,
         agencyName: agency?.name || null };
     }
     const policy = await findActivePolicy(this.prisma, data.project);

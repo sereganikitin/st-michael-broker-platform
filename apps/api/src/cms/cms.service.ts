@@ -1,5 +1,7 @@
 import { BadRequestException, Injectable, Inject, Logger, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { PrismaClient } from "@st-michael/database";
+import { publishedCommissionCards, PAYOUT_TEXT } from '@st-michael/shared';
+import { publishedCooperationContent } from './published-cooperation-content';
 import {
   AmoCrmAdapter,
   MorekitAdapter,
@@ -133,7 +135,7 @@ const DEFAULT_CONTENT: Record<string, any> = {
         num: "04",
         title: "Сделка и выплата",
         description:
-          "После оплаты клиентом — вознаграждение приходит за 7 рабочих дней.",
+          PAYOUT_TEXT,
       },
     ],
     footer: "Агентский договор оформляется при первой сделке",
@@ -162,33 +164,7 @@ const DEFAULT_CONTENT: Record<string, any> = {
     titleAccent: "вознаграждения",
     subtitle:
       "Актуальная ставка, шкала и условия оплаты задаются одной политикой для каждого проекта.",
-    // 2026-05-26: возвращён «Квартальный бонус» (был ксенин текст КБ4).
-    cards: [
-      {
-        title: "Условия выплаты",
-        text: "Вознаграждение выплачивается в течение 7 рабочих дней после оплаты клиентом. ПВ ≥ 50% (Зорге 9) или ≥ 30% (Серебряный Бор) — единовременно.",
-      },
-      {
-        title: "Квартальный бонус",
-        text: "При уровне Strong+ несколько кварталов подряд: +0,1% → +0,15% → +0,2% → +0,25% (максимум). Обнуляется при отсутствии продаж в квартале.",
-      },
-      {
-        title: "Бонус за скорость",
-        text: "+0,1% к ставке, если от заявки клиента до платной брони проходит не более 10 рабочих дней. Действует на оба проекта.",
-      },
-      {
-        title: "Годовой бонус",
-        text: "100 000 ₽ + памятный кубок за минимум одну сделку раз в 2 месяца в течение года.",
-      },
-      {
-        title: "Коммерческие помещения",
-        text: "Продажа: помещения и фитнес — 3%, отдельно стоящие здания — 2%. Аренда: ритейл — 100% мес. платежа, фитнес/офис — 50%.",
-      },
-      {
-        title: "Реферальная программа",
-        text: "Дополнительное вознаграждение за привлечение новых партнёров в программу.",
-      },
-    ],
+    cards: publishedCommissionCards('ZORGE9'),
   },
   contact: {
     tag: "Команда",
@@ -343,12 +319,12 @@ export class CmsService {
     const rows = await this.prisma.siteContent.findMany();
     const map: Record<string, any> = { ...DEFAULT_CONTENT };
     for (const r of rows) map[r.key] = r.value;
-    return map;
+    return Object.fromEntries(Object.entries(map).map(([key, value]) => [key, publishedCooperationContent(key, value)]));
   }
 
   async getContent(key: string) {
     const row = await this.prisma.siteContent.findUnique({ where: { key } });
-    return row?.value ?? DEFAULT_CONTENT[key] ?? null;
+    return publishedCooperationContent(key, row?.value ?? DEFAULT_CONTENT[key] ?? null);
   }
 
   // КБ6 #45 (2026-05-25): на каждое сохранение CMS-блока пишем revision
