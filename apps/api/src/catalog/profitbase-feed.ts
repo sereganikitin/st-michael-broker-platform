@@ -115,7 +115,7 @@ function parseValidatedProfitbaseFeed(xml: string): { offers: any[]; metadata: P
     const pricePerSqm = Number(offer?.['price-meter']?.value || (sqm > 0 ? Math.round(price / sqm) : 0));
     // Lot: sqm/pricePerSqm NUMERIC(10,2); price NUMERIC(14,2).
     if (!fitsLotDecimal(sqm, 8) || !fitsLotDecimal(price, 12) || !fitsLotDecimal(pricePerSqm, 8)) reject('FEED_OFFERS_INVALID');
-    if (!optionalInt32(offer.floor) || !optionalScalar(offer.rooms) || !optionalScalar(offer['building-section'])) reject('FEED_OFFERS_INVALID');
+    if (!optionalInt32(offer.floor) || !optionalScalar(offer.rooms) || !optionalScalar(offer['building-section']) || !optionalScalar(offer['layout-code'])) reject('FEED_OFFERS_INVALID');
     if (offer.studio !== undefined && !['string', 'number', 'boolean'].includes(typeof offer.studio)) reject('FEED_OFFERS_INVALID');
     for (const field of ['property_type', 'window-view']) if (offer[field] !== undefined && typeof offer[field] !== 'string') reject('FEED_OFFERS_INVALID');
     // Optional containers may be empty XML tags, but their mapped values must

@@ -733,6 +733,10 @@ model Lot {
   pricePerSqm      Decimal?      @map("price_per_sqm") @db.Decimal(10, 2)
   status           LotStatus     @default(AVAILABLE)
   propertyType     String?       @map("property_type")
+  layoutCode       String?       @map("layout_code")
+  layoutType       String?       @map("layout_type")
+  // Public lot benefits from Profitbase's dedicated «Особенности» field.
+  sellingPoints    String[]      @default([]) @map("selling_points")
   layoutUrl        String?       @map("layout_url")
   planImageUrl     String?       @map("plan_image_url")
   // Raw image URLs from the ProfitBase feed, in feed order (plan is always
