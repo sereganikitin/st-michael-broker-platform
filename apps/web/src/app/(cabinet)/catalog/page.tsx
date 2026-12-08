@@ -5,6 +5,7 @@ import { apiGet, apiPost } from '@/lib/api';
 import { Building, RefreshCw, ChevronLeft, ChevronRight, X, SlidersHorizontal, Heart, Printer, CalendarDays, Bookmark } from 'lucide-react';
 import { useFavorites } from '@/lib/favorites';
 import { InstallmentControls, LotQuotePrice } from '@/components/catalog/InstallmentControls';
+import { LotSellingPoints } from '@/components/catalog/LotSellingPoints';
 import { defaultTerms, quoteLot, type Terms } from '@/lib/installment-quote';
 import type { Presentation } from '@/lib/catalog-pdf';
 
@@ -168,13 +169,16 @@ function LotDetail({ lot, terms, onTermsChange, onLotRefresh, onClose, onBook, o
           <div className="bg-surface-secondary rounded-lg p-3"><span className="text-text-muted block text-xs">Корпус</span><span className="font-medium">{lot.building}</span></div>
           <div className="bg-surface-secondary rounded-lg p-3"><span className="text-text-muted block text-xs">Этаж</span><span className="font-medium">{lot.floor}{lot.floorsTotal ? ` / ${lot.floorsTotal}` : ''}</span></div>
           <div className="bg-surface-secondary rounded-lg p-3"><span className="text-text-muted block text-xs">Комнат</span><span className="font-medium">{lot.rooms}</span></div>
+          {lot.layoutCode && <div className="bg-surface-secondary rounded-lg p-3"><span className="text-text-muted block text-xs">Код планировки</span><span className="font-medium break-words">{lot.layoutCode}</span></div>}
+          {lot.layoutType && <div className="bg-surface-secondary rounded-lg p-3"><span className="text-text-muted block text-xs">Тип планировки</span><span className="font-medium break-words">{lot.layoutType}</span></div>}
           <div className="bg-surface-secondary rounded-lg p-3"><span className="text-text-muted block text-xs">Площадь</span><span className="font-medium">{Number(lot.sqm)} м²</span></div>
           {lot.buildingSection && <div className="bg-surface-secondary rounded-lg p-3"><span className="text-text-muted block text-xs">Секция</span><span className="font-medium">{lot.buildingSection}</span></div>}
           {lot.builtYear && <div className="bg-surface-secondary rounded-lg p-3"><span className="text-text-muted block text-xs">Срок сдачи</span><span className="font-medium">{formatReadiness(lot)}</span></div>}
           {lot.windowView && <div className="bg-surface-secondary rounded-lg p-3 col-span-2"><span className="text-text-muted block text-xs">Вид из окна</span><span className="font-medium">{lot.windowView}</span></div>}
         </div>
 
-        {(lot.hasBalcony || lot.hasTerrace || lot.isPenthouse || lot.isCornerLayout || lot.hasStorage || lot.twoBathrooms || lot.hasMasterBedroom || lot.isUrbanVilla || lot.isViewLot || lot.isHighFlat) && (
+        <LotSellingPoints points={lot.sellingPoints}/>
+        {!lot.sellingPoints?.length && (lot.hasBalcony || lot.hasTerrace || lot.isPenthouse || lot.isCornerLayout || lot.hasStorage || lot.twoBathrooms || lot.hasMasterBedroom || lot.isUrbanVilla || lot.isViewLot || lot.isHighFlat) && (
           <div className="flex flex-wrap gap-2 mb-4">
             {lot.hasBalcony && <span className="text-xs px-2 py-1 rounded bg-accent/10 text-accent">Балкон</span>}
             {lot.hasTerrace && <span className="text-xs px-2 py-1 rounded bg-accent/10 text-accent">Терраса</span>}
@@ -677,7 +681,8 @@ export default function CatalogPage() {
                     )}
                     <LotQuotePrice lot={lot} terms={termsFor(lot.project)}/>
                   </div>
-                  {(lot.hasBalcony || lot.hasTerrace || lot.isPenthouse) && (
+                  <LotSellingPoints points={lot.sellingPoints} compact/>
+                  {!lot.sellingPoints?.length && (lot.hasBalcony || lot.hasTerrace || lot.isPenthouse) && (
                     <div className="flex flex-wrap gap-1 mt-2">
                       {lot.hasBalcony && <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/10 text-accent">Балкон</span>}
                       {lot.hasTerrace && <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/10 text-accent">Терраса</span>}
