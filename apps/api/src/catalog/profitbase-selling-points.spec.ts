@@ -8,8 +8,11 @@ describe('Profitbase public lot marketing fields', () => {
       'Рассвет над городом', 'Окна повышенной высоты 2,75 м', 'Повышенные потолки 3,3 м', '1 французский балкон', 'Высокий этаж',
     ]);
   });
-  it('supports legacy comma-separated lists without breaking decimal heights', () => {
-    expect(profitbaseSellingPoints({ 'custom-field': [feature('Потолки 3,3 м, Кухня-гостиная, 2 окна')] }).sellingPoints).toEqual(['Потолки 3,3 м', 'Кухня-гостиная', '2 окна']);
+  it('keeps comma-only legacy text intact instead of guessing its meaning', () => {
+    expect(profitbaseSellingPoints({ 'custom-field': [feature('Потолки 3,3 м, Кухня-гостиная, 2 окна')] }).sellingPoints).toEqual(['Потолки 3,3 м, Кухня-гостиная, 2 окна']);
+  });
+  it('retains the complete named panorama inside a semicolon-delimited list', () => {
+    expect(profitbaseSellingPoints({ 'custom-field': [feature('Панорама: Москва-Сити, ВЭБ Арена, рассвет; Высокие потолки 4,0 м с антресолью; 7 французских балконов')] }).sellingPoints).toEqual(['Панорама: Москва-Сити, ВЭБ Арена, рассвет', 'Высокие потолки 4,0 м с антресолью', '7 французских балконов']);
   });
   it('normalizes whitespace and duplicates while retaining first wording and order', () => {
     expect(profitbaseSellingPoints({ 'custom-field': [feature('  Своя  терраса;\nМастер-спальня; своя терраса; ;\n7 окон ')] }).sellingPoints).toEqual(['Своя терраса', 'Мастер-спальня', '7 окон']);

@@ -23,8 +23,9 @@ On 8 December 2026, stmichael.ru/apartments/6948 identified Profitbase lot
 17747618 and exposed the same five `features_list` / `all_features` strings as
 the Profitbase «Особенности» field. Thus the broker catalog reads the same
 upstream source; it does not depend on scraping stmichael.ru. Marketing text
-can include decimal commas, so only list separators are split and original
-wording/order is retained after whitespace normalization and deduplication.
+can include decimal commas and lists of landmarks inside one benefit. Only
+semicolons/newlines are split; comma-only legacy text remains a single entry.
+Original wording/order is retained after whitespace normalization and deduplication.
 
 Cards show the first three benefits with a count of the remainder. The lot
 dialog shows the whole list and the separate source plan code/type. Existing

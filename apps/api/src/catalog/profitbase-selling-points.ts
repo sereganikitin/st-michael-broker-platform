@@ -22,9 +22,10 @@ export function profitbaseSellingPoints(offer: any): {
 } {
   const raw = customValue(offer, FEATURES_FIELD, 'Особенности');
   const value = typeof raw === 'string' ? raw : '';
-  // Current lists use semicolons. Older lists use commas; decimal commas in
-  // «Потолки 3,3 м» must remain intact. Never split sentences on full stops.
-  const parts = value.split(/[;\r\n]+|(?<!\d),|,(?!\d)/u);
+  // Semicolons/newlines delimit benefits. Keep commas inside both decimal
+  // heights and phrases such as «Панорама: Москва-Сити, ВЭБ Арена, рассвет».
+  // Older comma-only text remains one benefit rather than guessing its parts.
+  const parts = value.split(/[;\r\n]+/u);
   const seen = new Set<string>();
   const sellingPoints = parts.map(text).filter((point) => {
     if (!point) return false;
