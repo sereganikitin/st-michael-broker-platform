@@ -15,10 +15,18 @@ import {
   standaloneMaterials,
   uniqueMaterials,
   currentMaterials,
+  pdfDetails,
   type MaterialDocument,
 } from './materials-browser';
 import { materialHref } from './materials-folder-tree';
 import type { MaterialsFolderLayout } from '../../../../packages/shared/src/materials-folder-layout';
+
+test('PDF cards show only known metadata and use the actual document size', () => {
+  assert.equal(pdfDetails(null), 'PDF');
+  assert.equal(pdfDetails(0, 0), 'PDF');
+  assert.equal(pdfDetails(97233), 'PDF · 98 КБ');
+  assert.equal(pdfDetails(34265402, 24), 'PDF · 24 стр. · 34,3 МБ');
+});
 
 test('folder headings share row height without growing or stretching covers', () => {
   const css = readFileSync(new URL('../components/materials/materials-browser.css', import.meta.url), 'utf8');

@@ -73,6 +73,17 @@ export const isMaterialImage = (d: MaterialDocument) => /^image\//i.test(d.type 
 export const isMaterialVideo = (d: MaterialDocument) => /^video\//i.test(d.type || '') || hasExtension(d, /\.(mp4|mov|webm|m4v|avi|mkv)(\?|#|$)/i);
 export const isMaterialPdf = (d: MaterialDocument) => /pdf/i.test(d.type || '') || hasExtension(d, /\.pdf(\?|#|$)/i);
 
+export function pdfDetails(size?: number | null, pages?: number): string {
+  const parts = ['PDF'];
+  if (pages && pages > 0) parts.push(`${pages} стр.`);
+  if (size && size > 0) {
+    parts.push(size < 1000000
+      ? `${Math.ceil(size / 1000)} КБ`
+      : `${(size / 1000000).toFixed(1).replace('.', ',')} МБ`);
+  }
+  return parts.join(' · ');
+}
+
 // 2026-10-27: on a documents-only page (e.g. «Зорге 9/Презентации»: folder
 // «Коммерция» + PDFs) subfolders share the documents row instead of a separate
 // «Папки» section. Pages with photos or videos keep their sections unchanged.

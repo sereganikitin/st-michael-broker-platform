@@ -312,6 +312,31 @@
   height: 64px;
   stroke-width: 1;
 }
+/* Align landscape slides at the bottom of the tallest title in each row.
+   Portrait documents fit inside the same frame without cropping. */
+.mb-page :is(.mb-pdf-grid, .mb-pdf-card) .mb-file-preview {
+  display: grid;
+  grid-template-rows: 1fr auto auto;
+}
+.mb-page :is(.mb-pdf-grid, .mb-pdf-card) .mb-card-heading {
+  padding: 21px 48px 19px 24px;
+  min-height: 92px;
+  justify-content: flex-start;
+}
+.mb-page :is(.mb-pdf-grid, .mb-pdf-card) .mb-card-arrow {
+  top: 24px;
+  right: 23px;
+}
+.mb-page :is(.mb-pdf-grid, .mb-pdf-card) .mb-card-media {
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+.mb-page :is(.mb-pdf-grid, .mb-pdf-card) .mb-card-placeholder {
+  height: 100%;
+}
+.mb-page .mb-pdf-card :is(.mb-card-meta, .mb-preview-label) {
+  color: #686868;
+}
 .mb-page .mb-card-placeholder > span {
   color: var(--mb-gray);
 }
@@ -600,6 +625,7 @@
 
 @media (min-width: 1200px) {
   .mb-page--nested :is(.mb-grid, .mb-file-grid, .mb-photo-grid) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .mb-page--nested .mb-file-grid.mb-pdf-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .mb-page--nested .mb-card-media,
   .mb-page--nested .mb-card-placeholder { height: clamp(240px, 21vw, 300px); }
 }

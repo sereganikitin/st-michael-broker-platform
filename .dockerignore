@@ -19,6 +19,7 @@ yarn-error.log*
 .pnp
 .pnp.js
 uploads
+assets/zorge9-commercial-20261218
 backups
 docker/ssl
 **/*.pem

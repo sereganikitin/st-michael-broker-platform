@@ -3,7 +3,6 @@ import { PrismaClient } from '@st-michael/database';
 import { loadProfitbaseOffers, ProfitbaseFeedError } from './profitbase-feed';
 import { normalizeFeedGeneratedAt } from './profitbase-feed';
 import { buildCatalogPresentation } from './catalog-presentation';
-import { profitbaseSellingPoints } from './profitbase-selling-points';
 
 export const CATALOG_FEED_FRESHNESS_PREFIX = 'catalog.feed.freshness.';
 export type CatalogFeedFreshness = {
@@ -178,7 +177,6 @@ export class CatalogService {
         pricePerSqm,
         status: status as any,
         propertyType,
-        ...profitbaseSellingPoints(offer),
         layoutUrl,
         planImageUrl,
         feedImageUrls,

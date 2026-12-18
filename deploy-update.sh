@@ -185,6 +185,26 @@ if ! verify_reviewed_runtime_overlays; then
     echo "    ✗ Unreviewed tracked changes or runtime overlay mismatch; preserving checkout."
     exit 1
 fi
+
+# Only the first installation of the commercial presentation release.
+# The workflow holds the production lock and has already verified the DB dump.
+# Check for catalog/schema changes before touching the checkout.
+materials_release=0
+materials_base=ffea2b845008b61c5990a5fa4343ad2218c9fe14
+running_release=$(docker exec st-michael-api printenv GIT_SHA)
+[[ "$running_release" =~ ^[0-9a-f]{40}$ ]]
+if [ "$running_release" = "$materials_base" ]; then
+    test "$(git ls-tree -r --name-only "$EXPECTED_DEPLOY_SHA" -- assets/zorge9-commercial-20261218 | wc -l)" -eq 5
+    git diff --quiet "$materials_base" "$EXPECTED_DEPLOY_SHA" -- \
+        apps/api/src/catalog 'apps/web/src/app/(cabinet)/catalog' apps/web/src/components/catalog packages/database || {
+        echo "Presentation release must preserve the production catalog and database schema." >&2
+        exit 1
+    }
+    git show "$EXPECTED_DEPLOY_SHA:scripts/backup-zorge-commercial.sh" | \
+        bash -s -- "$EXPECTED_DEPLOY_SHA" "$ATTESTED_BACKUP_RUN_ID" "$ATTESTED_BACKUP_RUN_ATTEMPT"
+    materials_release=1
+fi
+
 if ! git diff --quiet --exit-code; then
     overlay_parent=/var/backups/stmichael/reconciled-runtime
     sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" "$overlay_parent"
@@ -635,6 +655,14 @@ require_deploy_disk_headroom "deploy repository" "$DEPLOY_ROOT"
 require_deploy_disk_headroom "release context" "$RELEASE_CONTEXT"
 require_deploy_disk_headroom "Docker root" "$DOCKER_ROOT"
 
+# Mount only the five reviewed documents for this one-time import. Do not copy
+# the source pack into either Docker image or execute the API entrypoint.
+commercial_pdfs() {
+    target_compose run --rm --no-deps -T --entrypoint node \
+        -v "$RELEASE_CONTEXT/assets/zorge9-commercial-20261218:/tmp/presentations:ro" \
+        -e UPLOADS_DIR=/app/uploads api /app/scripts/replace-zorge-commercial-pdfs.cjs "$@"
+}
+
 # 2) Rebuild images while the current containers continue serving traffic.
 echo ""
 echo "==> [2/5] Rebuild образов..."
@@ -1016,6 +1044,13 @@ target_compose --project-directory "$RELEASE_CONTEXT" \
 target_compose --project-directory "$RELEASE_CONTEXT" \
     -f "$RELEASE_CONTEXT/docker-compose.yml" build web
 
+if [ "$materials_release" = 1 ]; then
+    test "$PREVIOUS_DEPLOY_SHA" = "$materials_base"
+    chmod 755 "$RELEASE_CONTEXT/assets/zorge9-commercial-20261218"
+    chmod 644 "$RELEASE_CONTEXT/assets/zorge9-commercial-20261218/"*.pdf
+    commercial_pdfs /tmp/presentations
+fi
+
 # A successful pair of builds commits the already-pinned images to an atomic
 # rollback record. Until both files are in place, the EXIT trap removes the
 # provisional tags and any partial metadata.
@@ -1184,12 +1219,22 @@ if ! target_compose ps; then
     fail_after_rollout "Could not verify the final target Compose state."
 fi
 
+# Change only the reviewed folder once the new application is healthy.
+if [ "$materials_release" = 1 ]; then
+    if ! commercial_pdfs /tmp/presentations --apply; then
+        fail_after_rollout "Commercial presentation import failed."
+    fi
+fi
+
 # The exact environment is activated only after both builds, migrations,
 # internal/external readiness and the final Compose state have succeeded. The
 # staging file is on the same filesystem, so mv is atomic. No fallible command
 # follows activation: a red workflow can no longer leave an unverified .env
 # claiming a release that never became healthy.
 if ! mv -- "$ENV_STAGING_FILE" "$SERVER_ENV_FILE"; then
+    if [ "$materials_release" = 1 ]; then
+        commercial_pdfs --rollback || echo "Check presentation rollback manually" >&2
+    fi
     fail_after_rollout "Could not atomically activate the verified release environment."
 fi
 ENV_STAGING_FILE=""
