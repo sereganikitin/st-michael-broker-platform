@@ -1,0 +1,412 @@
+name: Broker rollback images 2026-09-07
+run-name: Broker 2026-09-07 / ${{ inputs.operation }} / ${{ github.actor }}
+
+# Only a manually requested job on the current master of the canonical repository.
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "inspect checks only. apply retires the 20 approved tags."
+        required: true
+        default: inspect
+        type: choice
+        options:
+          - inspect
+          - apply
+      inspection_sha256:
+        description: "For apply only. Copy inspection_sha256 from the approved inspection."
+        type: string
+        required: false
+        default: ''
+      reviewed_commit:
+        description: "For apply only. Copy workflow_commit from the same inspection."
+        type: string
+        required: false
+        default: ''
+      confirm_20_tags:
+        description: "I have owner approval to remove only 10 broker pairs dated 2026-09-07."
+        required: true
+        type: boolean
+        default: false
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  broker:
+    name: Verify or retire the ten broker pairs
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'sereganikitin/st-michael-broker-platform' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 12
+    env:
+      MODE: ${{ inputs.operation }}
+      INSPECTION: ${{ inputs.inspection_sha256 }}
+      REVIEWED: ${{ inputs.reviewed_commit }}
+      CONFIRM: ${{ inputs.confirm_20_tags && 'yes' || 'no' }}
+    steps:
+      - name: Validate source and inputs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'sereganikitin/st-michael-broker-platform'
+          test "$GITHUB_REF" = refs/heads/master
+          test "$GITHUB_RUN_ATTEMPT" = 1 || { echo "Use a fresh inspection, never Re-run jobs."; exit 1; }
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          case "$MODE" in
+            inspect)
+              [[ "$CONFIRM" == no && -z "$INSPECTION" && -z "$REVIEWED" ]] ;;
+            apply)
+              [[ "$CONFIRM" == yes && "$INSPECTION" =~ ^[0-9a-f]{64}$ && "$REVIEWED" == "$GITHUB_SHA" ]] ;;
+            *) exit 1 ;;
+          esac
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)
+          test "$GITHUB_SHA" = "$tip" || { echo "Source changed. Inspect again."; exit 1; }
+          echo "workflow_commit=$GITHUB_SHA"
+
+      - name: Check host and run the fixed broker operation
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_HOST }}
+          SSH_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          SSH_USER: ${{ secrets.DEPLOY_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          EXPECTED_FP: ${{ vars.DEPLOY_HOST_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$SSH_HOST" =~ ^[a-zA-Z0-9:][a-zA-Z0-9.:_-]*$ ]]
+          [[ "$SSH_USER" =~ ^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$ ]]
+          [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] && (( 10#$SSH_PORT > 0 && 10#$SSH_PORT <= 65535 )) || exit 1
+          [[ "$EXPECTED_FP" =~ ^SHA256:[a-zA-Z0-9+/]{43}$ && -n "$SSH_PRIVATE_KEY" ]]
+          remote='python3 -IB -'
+          if [[ "$MODE" == apply ]]; then
+            [[ "$CONFIRM" == yes && "$INSPECTION" =~ ^[0-9a-f]{64}$ && "$REVIEWED" == "$GITHUB_SHA" ]]
+            remote="python3 -IB - --apply $INSPECTION"
+          else
+            [[ "$MODE" == inspect && "$CONFIRM" == no && -z "$INSPECTION" && -z "$REVIEWED" ]]
+          fi
+          work=$(mktemp -d)
+          cleanup() {
+            rm -f -- "$work/key" "$work/hosts" "$work/task.py" "$work/stdout" "$work/stderr"
+            rmdir -- "$work" || true
+          }
+          trap cleanup EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$work/key"
+          unset SSH_PRIVATE_KEY
+          timeout 20 ssh-keyscan -T 10 -t ed25519 -p "$SSH_PORT" "$SSH_HOST" > "$work/hosts" 2>/dev/null
+          actual=$(ssh-keygen -lf "$work/hosts" -E sha256 | awk '{print $2}' | sort -u)
+          test "$actual" = "$EXPECTED_FP" || { echo "SSH identity mismatch. Stopped."; exit 1; }
+          cat > "$work/task.py" <<'BROKER_ONLY_PY'
+          #!/usr/bin/env python3
+          """Broker cabinet only. Read-only unless --apply is bound to the exact inspection."""
+          import argparse
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import stat
+          import subprocess
+          import sys
+          import time
+
+          LIVE = "ffea2b845008b61c5990a5fa4343ad2218c9fe14"
+          STAMPS_SHA256 = "dec1a79f40c00ec8a373c645c7b78b43c11cc7d8f8a676c546dfc3a10d276a37"
+          TARGET = (
+              "20260907-091112",
+              "20260907-104806",
+              "20260907-115300",
+              "20260907-125527",
+              "20260907-135901",
+              "20260907-145322",
+              "20260907-152041",
+              "20260907-160723",
+              "20260907-174629",
+              "20260907-182706",
+          )
+          SERVICES = ("api", "web")
+          PREFIX = "st-michael-rollback-"
+          PROJECT = "st-michael-broker-platform"
+          TAGS = tuple(PREFIX + s + ":" + ts for ts in TARGET for s in SERVICES)
+          RELEASES = Path("/var/backups/stmichael/releases")
+          LOCK = "/tmp/st-michael-production-deploy.lock"
+          SOCKET = "/var/run/docker.sock"
+          ID = r"sha256:[0-9a-f]{64}"
+          STAMP = r"[0-9]{8}-[0-9]{6}"
+          API = "https://broker.stmichael.ru/api/health"
+
+
+          def check(ok, reason):
+              if not ok:
+                  raise RuntimeError(reason)
+
+
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+
+
+          def cmd(*args):
+              try:
+                  p = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, timeout=45, check=True)
+              except (OSError, subprocess.SubprocessError) as err:
+                  label = "docker " + " ".join(args[3:5]) if args[0] == "docker" else args[0]
+                  raise RuntimeError("Command failed or timed out: " + label +
+                                     " (" + type(err).__name__ + ")") from None
+              return p.stdout.decode("utf-8").strip()
+
+
+          def docker(*args):
+              return cmd("docker", "--host", "unix://" + SOCKET, *args)
+
+
+          def health():
+              for url in (API, API + "/ready"):
+                  reply = json.loads(cmd("curl", "--disable", "--fail", "--silent",
+                                         "--max-time", "15", "--proto", "=https", url))
+                  check(reply.get("status") == "ok", "Health check failed")
+                  if url == API:
+                      check(reply.get("deployedSha") == LIVE, "Live release changed")
+              # Only the release SHA is emitted by the Docker template.
+              fmt = ('{{range .Config.Env}}{{if and (ge (len .) 8) '
+                     '(eq (slice . 0 8) "GIT_SHA=")}}{{slice . 8}}{{end}}{{end}}')
+              check(docker("container", "inspect", "--format", fmt, "st-michael-api") == LIVE,
+                    "Local API release mismatch")
+
+
+          def containers():
+              ids = sorted(docker("container", "ls", "-aq", "--no-trunc").splitlines())
+              check(0 < len(ids) <= 1000 and all(re.fullmatch(r"[a-f0-9]{64}", i) for i in ids),
+                    "Unexpected container list")
+              fmt = ("{{.Id}}|{{.Name}}|{{.Image}}|{{.Config.Image}}|{{.State.Status}}|"
+                     "{{.State.StartedAt}}|{{.RestartCount}}|"
+                     '{{with .Config.Labels}}{{index . "com.docker.compose.project"}}{{end}}|'
+                     '{{with .Config.Labels}}{{index . "com.docker.compose.service"}}{{end}}')
+              rows = [r.split("|") for r in docker("container", "inspect", "--format",
+                                                  fmt, *ids).splitlines()]
+              check(all(len(r) == 9 and re.fullmatch(ID, r[2]) for r in rows)
+                    and sorted(r[0] for r in rows) == ids, "Container scan incomplete")
+              for s in SERVICES:
+                  check(any(r[1] == "/st-michael-" + s and r[4] == "running"
+                            and r[7:] == [PROJECT, s] for r in rows), "Wrong Compose service: " + s)
+              return sorted(rows)
+
+
+          def images():
+              rows = docker("image", "ls", "--all", "--no-trunc", "--format",
+                            "{{.Repository}}:{{.Tag}}|{{.ID}}").splitlines()
+              result = {}
+              for row in rows:
+                  tag, image_id = row.split("|")
+                  check(tag and re.fullmatch(ID, image_id), "Invalid image scan")
+                  if tag.endswith(":<none>"):
+                      continue
+                  check(tag not in result or result[tag] == image_id, "Ambiguous image tag")
+                  result[tag] = image_id
+              return result
+
+
+          def read_record(path):
+              info = path.lstat()
+              check(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= 65536,
+                    "Unsafe or invalid release metadata")
+              return path.read_bytes()
+
+
+          def records():
+              check(RELEASES.resolve(strict=True) == RELEASES, "Unsafe release directory")
+              result = {}
+              for ts in TARGET:
+                  record = read_record(RELEASES / ("release-" + ts + ".txt"))
+                  override = read_record(RELEASES / ("rollback-" + ts + ".yml"))
+                  fields = {}
+                  for line in record.decode("utf-8").splitlines():
+                      key, _, value = line.partition("=")
+                      if key in ("previous_api_image", "previous_web_image"):
+                          check(key not in fields and re.fullmatch(ID, value), "Bad release ID " + ts)
+                          fields[key] = value
+                  for service in SERVICES:
+                      tag = PREFIX + service + ":" + ts
+                      image_id = fields.get("previous_" + service + "_image")
+                      pattern = rb'(?m)^\s*image:\s*(["\x27]?)' + re.escape(tag.encode()) + rb'\1\s*$'
+                      check(image_id and re.search(pattern, override), "Override mismatch for " + tag)
+                      result[tag] = [image_id, digest(record), digest(override)]
+              return result
+
+
+          def validate(tags, runtime, metadata):
+              check(len(set(TAGS)) == 20 and all(t.startswith("20260907-") for t in TARGET),
+                    "Unexpected target list")
+              stamps = set()
+              for name in tags:
+                  m = re.fullmatch(PREFIX + r"(api|web):(" + STAMP + ")", name)
+                  if m:
+                      stamps.add(m.group(2))
+              ordered = sorted(stamps)
+              check(len(ordered) == 103 and tuple(ordered[:10]) == TARGET and
+                    digest("\n".join(ordered).encode()) == STAMPS_SHA256, "Rollback list changed")
+              for ts in ordered:
+                  for service in SERVICES:
+                      check(PREFIX + service + ":" + ts in tags, "Incomplete pair " + ts)
+              for service in SERVICES:
+                  active = tags.get(PROJECT + "-" + service + ":latest")
+                  check(active and any(r[1] == "/st-michael-" + service and r[2] == active
+                                       for r in runtime), "Live image mismatch")
+              used = {r[2] for r in runtime}
+              used_refs = {r[3] for r in runtime}
+              for tag in TAGS:
+                  check(tags[tag] == metadata[tag][0], "Release record mismatch for " + tag)
+                  check(tags[tag] not in used and tag not in used_refs, "Container uses " + tag)
+                  aliases = [name for name in tags if tags[name] == tags[tag]]
+                  check(all(name in TAGS for name in aliases), "Shared with a retained tag: " + tag)
+
+
+          def verify_images(names, expected):
+              fmt = "{{.Id}}|{{json .RepoTags}}|{{json .RepoDigests}}"
+              rows = docker("image", "inspect", "--format", fmt, *names).splitlines()
+              check(len(rows) == len(names), "Incomplete image inspection")
+              for tag, row in zip(names, rows):
+                  image_id, names_json, digests_json = row.split("|")
+                  refs = set(json.loads(names_json) or [])
+                  check(image_id == expected[tag] and tag in refs and refs == {
+                      k for k, v in expected.items() if v == image_id
+                  }, "Tag or image ID changed: " + tag)
+                  service = tag.split(":")[0][len(PREFIX):]
+                  for ref in json.loads(digests_json) or []:
+                      repo, sep, manifest = ref.partition("@")
+                      repo = re.sub(r"^docker\.io/library/", "", repo)
+                      check(sep and re.fullmatch(ID, manifest) and repo in
+                            (PREFIX + service, PROJECT + "-" + service), "Other repository: " + tag)
+
+
+          def free_bytes():
+              fs = os.statvfs("/")
+              return fs.f_bavail * fs.f_frsize
+
+
+          def run(apply):
+              health()
+              tags, runtime, metadata = images(), containers(), records()
+              validate(tags, runtime, metadata)
+              verify_images(TAGS, tags)
+              check(images() == tags and containers() == runtime and records() == metadata,
+                    "State changed during inspection")
+              fingerprint = digest(json.dumps([LIVE, TAGS, tags, runtime, metadata],
+                                              sort_keys=True, separators=(",", ":")).encode())
+              print("live_sha=" + LIVE)
+              print("checked_containers=" + str(len(runtime)))
+              print("checked_pairs=103 target_pairs=10 target_tags=20 retained_pairs=93")
+              for tag in TAGS:
+                  print("target", tag, tags[tag])
+              if apply is None:
+                  print("available_bytes=" + str(free_bytes()))
+                  print("inspection_sha256=" + fingerprint)
+                  print("result=INSPECT_ONLY removed_tags=0")
+                  return
+              check(apply == fingerprint, "Inspection no longer matches. No removal started.")
+              expected = tags.copy()
+              removed = 0
+              before = free_bytes()
+              print("before_bytes=" + str(before), flush=True)
+              try:
+                  for tag in TAGS:
+                      check(containers() == runtime and images() == expected and records() == metadata,
+                            "Container, tag or release state changed")
+                      verify_images([tag], expected)
+                      print("attempting", tag, flush=True)
+                      # This is the only mutating command. The argument always comes
+                      # from the 20 literal allowlisted names, never from Docker output.
+                      docker("image", "rm", "--no-prune", "--", tag)
+                      del expected[tag]
+                      check(images() == expected, "Unexpected tags after removal: " + tag)
+                      removed += 1
+                      print("removed", tag, flush=True)
+                  time.sleep(3)
+                  check(containers() == runtime and images() == expected and records() == metadata,
+                        "Post-check mismatch")
+                  health()
+              finally:
+                  after = free_bytes()
+                  print("confirmed_removed_tags=" + str(removed))
+                  print("after_bytes=" + str(after))
+                  print("net_free_bytes=" + str(after - before))
+                  print("net_free_GB=%.6f" % ((after - before) / 1e9))
+              print("result=OK retained_pairs=93 other_tags=unchanged containers=unchanged health=ok")
+
+
+          def main():
+              parser = argparse.ArgumentParser(allow_abbrev=False)
+              parser.add_argument("--apply", metavar="INSPECTION_SHA256")
+              args = parser.parse_args()
+              if args.apply is not None:
+                  check(re.fullmatch(r"[a-f0-9]{64}", args.apply), "Invalid inspection hash")
+              check(sys.platform.startswith("linux") and os.environ.get("SSH_CONNECTION"),
+                    "Run through SSH on the production Linux server")
+              import fcntl
+              check(stat.S_ISSOCK(os.stat(SOCKET).st_mode), "Missing local Docker socket")
+              check(not any(os.environ.get(k) for k in ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY")),
+                    "Unexpected Docker environment")
+              with os.fdopen(os.open(LOCK, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as lock:
+                  info = os.fstat(lock.fileno())
+                  check(stat.S_ISREG(info.st_mode), "Invalid deployment lock")
+                  fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                  check(os.path.samestat(info, os.lstat(LOCK)), "Deployment lock changed")
+                  root = docker("info", "--format", "{{.DockerRootDir}}")
+                  check(root.startswith("/") and os.stat("/").st_dev == os.stat(root).st_dev
+                        == os.stat(RELEASES).st_dev, "Storage layout changed")
+                  run(args.apply)
+
+
+          if __name__ == "__main__":
+              try:
+                  main()
+              except Exception as error:
+                  print("result=STOP. Check confirmed removals before any further action.",
+                        file=sys.stderr)
+                  if isinstance(error, RuntimeError):
+                      print(str(error), file=sys.stderr)
+                  elif isinstance(error, OSError):
+                      print(type(error).__name__, error.filename or "check lock and permissions",
+                            file=sys.stderr)
+                  else:
+                      print(type(error).__name__, file=sys.stderr)
+                  sys.exit(1)
+          BROKER_ONLY_PY
+          echo "ff6aebf7839258efda507e4953ee223610a3af1180646c4ead250e745b0770b5  $work/task.py" | sha256sum --check --status
+          rc=0
+          timeout --foreground 8m ssh -F /dev/null -T -p "$SSH_PORT" -i "$work/key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o ClearAllForwardings=yes -o ForwardAgent=no \
+            -o HostKeyAlgorithms=ssh-ed25519 -o StrictHostKeyChecking=yes -o UpdateHostKeys=no \
+            -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$work/hosts" \
+            -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+            "$SSH_USER@$SSH_HOST" "$remote" < "$work/task.py" > "$work/stdout" 2> "$work/stderr" || rc=$?
+
+          # Public repository. Only allow fixed counters, hashes and broker tag names into logs.
+          LC_ALL=C awk '
+            /^(target|attempting|removed) st-michael-rollback-(api|web):20260907-[0-9][0-9][0-9][0-9][0-9][0-9]( |$)/ {print $1, $2; next}
+            /^(live_sha|inspection_sha256)=[a-f0-9]+$/ {print; next}
+            /^(available_bytes|checked_containers|before_bytes|after_bytes|net_free_bytes|net_free_GB|confirmed_removed_tags)=-?[0-9]+(\.[0-9]+)?$/ {print; next}
+            /^checked_pairs=103 target_pairs=10 target_tags=20 retained_pairs=93$/ {print; next}
+            /^result=INSPECT_ONLY removed_tags=0$/ {print; next}
+            /^result=OK retained_pairs=93 other_tags=unchanged containers=unchanged health=ok$/ {print}
+          ' "$work/stdout"
+          if (( rc != 0 )); then
+            echo "result=STOP ssh_exit=$rc. Check actual tags before any further operation."
+            if grep -Fq 'Inspection no longer matches' "$work/stderr"; then echo 'Inspection changed. No removal started.'; fi
+            if grep -Fq 'BlockingIOError' "$work/stderr"; then echo 'Production lock busy.'; fi
+            exit 1
+          fi
+          if [[ "$MODE" == inspect ]]; then
+            grep -Eq '^inspection_sha256=[0-9a-f]{64}$' "$work/stdout"
+            grep -Fxq 'result=INSPECT_ONLY removed_tags=0' "$work/stdout"
+          else
+            grep -Fxq 'confirmed_removed_tags=20' "$work/stdout"
+            grep -Fxq 'result=OK retained_pairs=93 other_tags=unchanged containers=unchanged health=ok' "$work/stdout"
+          fi
