@@ -34,6 +34,7 @@ describe('CatalogService last-good XML feed preservation', () => {
     ['image', '<image type="house"><nested>private</nested></image>'],
     ['custom field', '<custom-field><name>Feature</name><value><nested>private</nested></value></custom-field>'],
     ['window view', '<window-view><nested>private</nested></window-view>'],
+    ['layout code', '<layout-code><nested>bad code</nested></layout-code>'],
     ['raw XML NUL', '<window-view>invalid\u0000text</window-view>'],
     ['CDATA XML NUL', '<window-view><![CDATA[invalid\u0000text]]></window-view>'],
   ])('refuses corrupted %s before any preceding offer upsert', async (_name, extra) => {
@@ -81,6 +82,30 @@ describe('CatalogService last-good XML feed preservation', () => {
     jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('<realty-feed>' + OFFER.replace('</offer>', extra + '</offer>') + '</realty-feed>'));
     await expect((f.service as any).syncSingleFeed(URL, 'ZORGE9')).resolves.toEqual({ created: 0, updated: 1, skipped: 0, total: 1 });
     expect(f.lot.update).toHaveBeenCalledWith({ where: { externalId: '1' }, data: expect.objectContaining({ floor: 4, rooms: '2', propertyType: 'Апартаменты', building: 'Корпус 1', floorsTotal: 20, builtYear: 2026, readyQuarter: 4, hasBalcony: true, discountPrice: 18000000, discountPercent: 10, discountName: 'Предложение' }) });
+  });
+  it('replaces and removes existing benefits and typology by stable lot ID across complete imports', async () => {
+    const f = setup();
+    const published = '<layout-code>К1А1Э21-22</layout-code><custom-field><name>Особенности</name><field>pbcf_635693028bf39</field><value>Вид на парк; Потолки 3,3 м</value></custom-field><custom-field><name>Тип планировки</name><value>new_S14</value></custom-field>';
+    const changed = '<layout-code>К1А2Э21-22</layout-code><rooms>2</rooms><studio>0</studio><custom-field><name>Особенности</name><value>Своя терраса</value></custom-field><custom-field><name>Тип планировки</name><value>2к M</value></custom-field>';
+    const fetch = jest.spyOn(globalThis, 'fetch');
+    for (const [extra, expected] of [
+      [published, { layoutCode: 'К1А1Э21-22', layoutType: 'new_S14', sellingPoints: ['Вид на парк', 'Потолки 3,3 м'] }],
+      [changed, { layoutCode: 'К1А2Э21-22', layoutType: '2к M', sellingPoints: ['Своя терраса'], rooms: '2' }],
+      ['', { layoutCode: null, layoutType: null, sellingPoints: [] }],
+    ] as const) {
+      fetch.mockResolvedValue(new Response('<realty-feed>' + OFFER.replace('</offer>', extra + '</offer>') + '</realty-feed>'));
+      await (f.service as any).syncSingleFeed(URL, 'ZORGE9');
+      expect(f.lot.update).toHaveBeenLastCalledWith({ where: { externalId: '1' }, data: expect.objectContaining(expected) });
+    }
+    expect(f.lot.create).not.toHaveBeenCalled();
+  });
+  it('imports benefits into a newly discovered lot without leaking unrelated custom fields', async () => {
+    const f = setup(); f.lot.findUnique.mockResolvedValue(null as any);
+    const extra = '<custom-field><name>Особенности</name><value>Мастер-спальня; 4 окна</value></custom-field><custom-field><name>ФИО покупателя</name><value>Private buyer</value></custom-field>';
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('<realty-feed>' + OFFER.replace('</offer>', extra + '</offer>') + '</realty-feed>'));
+    await (f.service as any).syncSingleFeed(URL, 'SILVER_BOR');
+    expect(f.lot.create).toHaveBeenCalledWith({ data: expect.objectContaining({ externalId: '1', sellingPoints: ['Мастер-спальня', '4 окна'] }) });
+    expect(JSON.stringify(f.lot.create.mock.calls)).not.toContain('Private buyer');
   });
   it.each([
     ['blank price and price-meter', OFFER.replace('<price><value>20000000</value></price>', '<price><value/></price>').replace('</offer>', '<price-meter><value/></price-meter></offer>'), 0, 0],
