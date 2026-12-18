@@ -12,6 +12,7 @@ import {
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
+import { PdfPreviewCache } from './pdf-preview';
 
 const UPLOADS_ROOT = process.env.UPLOADS_DIR || '/app/uploads';
 const PUBLIC_PREFIX = '/files';
@@ -20,6 +21,20 @@ const VALID_CATEGORIES = new Set(['cooperation', 'analytics', 'marketing', 'mate
 @Injectable()
 export class DocumentsService {
   constructor(@Inject('PrismaClient') private prisma: PrismaClient) {}
+
+  private readonly pdfPreviews = new PdfPreviewCache(UPLOADS_ROOT);
+
+  async getPdfPreview(id: string, onlyPublic: boolean) {
+    // Recheck visibility even when the rendered first page is already cached.
+    const doc = await this.prisma.document.findFirst({
+      where: { id, ...(onlyPublic ? { isPublic: true } : {}) },
+      select: { fileUrl: true, type: true },
+    });
+    if (!doc) throw new NotFoundException('Document not found');
+    const preview = await this.pdfPreviews.get(doc.fileUrl, doc.type);
+    if (!preview) throw new NotFoundException('PDF preview unavailable');
+    return preview;
+  }
 
   async getDocuments(filters: {
     category?: string;

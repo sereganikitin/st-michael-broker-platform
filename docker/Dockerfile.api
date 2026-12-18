@@ -69,7 +69,7 @@ RUN rm -rf apps/api/dist apps/api/tsconfig.tsbuildinfo \
 # ─── runtime ───
 FROM mirror.gcr.io/library/node:20.20.2-alpine
 WORKDIR /app
-RUN apk add --no-cache openssl
+RUN apk add --no-cache openssl poppler-utils font-dejavu
 RUN addgroup -g 1001 -S nodejs && adduser -S nestjs -u 1001
 
 # COPY с уже выставленным владельцем → больше не нужен медленный `chown -R`

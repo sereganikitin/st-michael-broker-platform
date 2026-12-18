@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDownRight, ArrowLeft, ArrowUp, ChevronLeft, ChevronRight, Download, FileText, Folder, Image as ImageIcon, Play, X } from 'lucide-react';
 import { PublicHeader } from '@/components/public/PublicHeader';
-import { apiGet } from '@/lib/api';
+import { api, apiGet } from '@/lib/api';
 import { findInstallmentCalculator, materialDownloadAttributes, safeMaterialUrl } from '@/lib/materials-actions';
 import { foldersAndFilesAt, materialHref, mediaCountsLabel, mediaCountsUnder } from '@/lib/materials-folder-tree';
 import { materialsThumbUrl } from '@/lib/materials-thumb';
@@ -13,7 +13,7 @@ import {
   MATERIALS_CATALOG_HREF, MATERIALS_CONDITIONS_HREF, MATERIALS_CONTACT_EMAIL,
   foldersJoinDocumentRow, isMaterialImage, isMaterialPdf, isMaterialVideo, materialsFolderCover,
   materialsParentHref, materialsProjectCover, standaloneMaterials, uniqueMaterials,
-  currentMaterials,
+  currentMaterials, pdfDetails,
   type MaterialCover, type MaterialDocument,
 } from '@/lib/materials-browser';
 import { DEFAULT_MATERIALS_LAYOUT, parseMaterialsLayout, withDisplaySubcategory, type MaterialsFolderLayout } from '@shared/materials-folder-layout';
@@ -122,6 +122,64 @@ async function publicJson(path: string, signal: AbortSignal) {
   return response.json();
 }
 
+type PdfPreview = { image: string; pages: number; fileSize: number };
+
+function PdfCard({ doc, cabinet, onOpen }: {
+  doc: MaterialDocument;
+  cabinet: boolean;
+  onOpen: () => void;
+}) {
+  const card = useRef<HTMLElement>(null);
+  const [preview, setPreview] = useState<PdfPreview | null>(null);
+
+  useEffect(() => {
+    if (!card.current || !doc.fileUrl.startsWith('/files/')) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const load = async () => {
+      const path = '/documents/' + encodeURIComponent(doc.id) + '/pdf-preview';
+      try {
+        const result: PdfPreview = cabinet
+          ? await api<PdfPreview>(path, { signal })
+          : await publicJson('/api/public' + path, signal);
+        if (!signal.aborted) setPreview(result);
+      } catch {
+        // The original still opens and downloads if rendering is unavailable.
+      }
+    };
+    if (!('IntersectionObserver' in window)) {
+      void load();
+      return () => controller.abort();
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      void load();
+    }, { rootMargin: '350px' });
+    observer.observe(card.current);
+    return () => { observer.disconnect(); controller.abort(); };
+  }, [cabinet, doc.fileUrl, doc.id]);
+
+  return <article ref={card} className="mb-card mb-file-card mb-pdf-card">
+    <button type="button" className="mb-file-preview" data-material-preview={doc.id}
+      onClick={onOpen} title={doc.name} aria-label={`Открыть ${doc.name}`}>
+      <div className="mb-card-heading">
+        <h3 className="mb-card-title">{doc.name}</h3>
+        <p className="mb-card-meta">{pdfDetails(preview?.fileSize ?? doc.fileSize, preview?.pages)}</p>
+        <ArrowDownRight className="mb-card-arrow" size={22} aria-hidden="true" />
+      </div>
+      <div className="mb-card-media mb-card-media--contain">
+        {preview
+          // eslint-disable-next-line @next/next/no-img-element
+          ? <img src={preview.image} alt="" decoding="async" onError={() => setPreview(null)} />
+          : <div className="mb-card-placeholder"><FileText size={48} aria-hidden="true" /></div>}
+      </div>
+      <span className="mb-preview-label">Открыть PDF</span>
+    </button>
+    <div className="mb-file-actions"><DownloadLink doc={doc} /></div>
+  </article>;
+}
+
 export function MaterialsBrowser({ parts = [], surface = 'landing', embedded = false }: { parts?: string[]; surface?: 'landing' | 'cabinet'; embedded?: boolean }) {
   const catalog = parts.length === 0;
   const conditions = parts.length === 1 && parts[0] === 'conditions';
@@ -169,7 +227,12 @@ export function MaterialsBrowser({ parts = [], surface = 'landing', embedded = f
   const projectGroups = layout.groups.filter(g => surface === 'landing' ? g.visibleOnLanding : g.visibleInCabinet)
     .filter(g => mapped.some(d => d.subcategory === g.title || d.subcategory.startsWith(g.title + '/')))
     .sort((a, b) => a.sortOrder - b.sortOrder);
-  const parentHref = materialsParentHref(parts, materialHref);
+  const cabinet = surface === 'cabinet';
+  const catalogHref = cabinet ? '/materials' : MATERIALS_CATALOG_HREF;
+  const folderHref = (path: string[]) => cabinet
+    ? '/materials?folder=' + encodeURIComponent(path.join('/'))
+    : materialHref(path);
+  const parentHref = parts.length <= 1 ? catalogHref : materialsParentHref(parts, folderHref);
 
   function retryLoading() {
     setLoading(true); setError(false); setTermsError(false); setReload(n => n + 1);
@@ -184,23 +247,29 @@ export function MaterialsBrowser({ parts = [], surface = 'landing', embedded = f
   function fileSection(sectionTitle: string, items: MaterialDocument[], kind: 'image' | 'video' | 'document', leadingFolders: string[] = []) {
     if (!items.length) return null;
     const visibleItems = kind === 'image' ? items.slice(0, photoLimit) : items;
+    const viewerItems = kind === 'document' ? items.filter(isMaterialPdf) : items;
+    const grid = kind === 'image' ? 'mb-photo-grid' : 'mb-file-grid';
+    const pdfGrid = kind === 'document' && viewerItems.length === items.length;
     return <section className="mb-section"><h2 className="mb-section-title">{sectionTitle} <span>({leadingFolders.length + items.length})</span></h2>
-      <div className={kind === 'image' ? 'mb-photo-grid' : 'mb-file-grid'}>{leadingFolders.map(folder => {
+      <div className={pdfGrid ? grid + ' mb-pdf-grid' : grid}>{leadingFolders.map(folder => {
         const nested = [...parts, folder];
-        return <FolderFileCard key={'folder:' + folder} title={folder} meta={mediaCountsLabel(mediaCountsUnder(mapped, nested))} href={materialHref(nested)} cover={materialsFolderCover(layout, mapped, nested)} />;
+        return <FolderFileCard key={'folder:' + folder} title={folder} meta={mediaCountsLabel(mediaCountsUnder(mapped, nested))} href={folderHref(nested)} cover={materialsFolderCover(layout, mapped, nested)} />;
       })}{visibleItems.map(doc => {
-        const heading = <div className="mb-card-heading"><div><h3 className="mb-card-title">{doc.name}</h3><p className="mb-card-meta">{kind === 'image' ? 'Фото' : kind === 'video' ? 'Видео' : isMaterialPdf(doc) ? 'PDF' : doc.type || 'Документ'}</p></div><ArrowDownRight size={20} className="mb-card-arrow" aria-hidden="true" /></div>;
-        if (kind === 'document' && !isMaterialPdf(doc)) {
+        if (kind === 'document' && isMaterialPdf(doc)) {
+          return <PdfCard key={doc.id + doc.fileUrl} doc={doc} cabinet={cabinet}
+            onOpen={() => setViewer({ items: viewerItems, index: viewerItems.indexOf(doc) })} />;
+        }
+        const heading = <div className="mb-card-heading"><div><h3 className="mb-card-title">{doc.name}</h3><p className="mb-card-meta">{kind === 'image' ? 'Фото' : kind === 'video' ? 'Видео' : doc.type || 'Документ'}</p></div><ArrowDownRight size={20} className="mb-card-arrow" aria-hidden="true" /></div>;
+        if (kind === 'document') {
           const href = safeMaterialUrl(doc.fileUrl)?.href;
           return <article key={doc.id} className="mb-card mb-file-card">{href ? <a className="mb-file-preview" data-material-preview={doc.id} href={href} target="_blank" rel="noopener noreferrer">{heading}<div className="mb-card-placeholder"><FileText size={48} aria-hidden="true" /></div><span className="mb-preview-label">Открыть документ</span></a> : heading}<div className="mb-file-actions"><DownloadLink doc={doc} /></div></article>;
         }
-        const viewerItems = kind === 'document' ? items.filter(isMaterialPdf) : items;
         return <article key={doc.id} className="mb-card mb-file-card"><button type="button" className="mb-file-preview" data-material-preview={doc.id} onClick={() => setViewer({ items: viewerItems, index: viewerItems.indexOf(doc) })} title={doc.name} aria-label={`Открыть ${doc.name}`}>{heading}
           <div className="mb-card-media mb-card-media--contain">
-            {kind === 'document' ? <div className="mb-card-placeholder"><FileText size={48} aria-hidden="true" /></div> : <Thumbnail key={doc.fileUrl} src={materialsThumbUrl(doc.fileUrl)} alt={doc.name} />}
+            <Thumbnail key={doc.fileUrl} src={materialsThumbUrl(doc.fileUrl)} alt={doc.name} />
             {kind === 'video' && <span className="mb-card-play"><Play size={26} fill="currentColor" aria-hidden="true" /></span>}
           </div>
-          <span className="mb-preview-label">{kind === 'video' ? 'Смотреть видео' : kind === 'document' ? 'Открыть PDF' : 'Открыть фото'}</span>
+          <span className="mb-preview-label">{kind === 'video' ? 'Смотреть видео' : 'Открыть фото'}</span>
         </button><div className="mb-file-actions"><DownloadLink doc={doc} /></div></article>;
       })}</div>
       {kind === 'image' && items.length > photoLimit && <button className="mb-button" onClick={() => setPhotoLimit(n => n + 30)}>Показать ещё ({items.length - photoLimit} фото)</button>}
@@ -211,26 +280,26 @@ export function MaterialsBrowser({ parts = [], surface = 'landing', embedded = f
     <div className="mb-container">
       {!catalog && <Link href={parentHref} className="mb-back"><ArrowLeft size={18} aria-hidden="true" />Назад</Link>}
       <nav className="mb-breadcrumbs" aria-label="Путь к папке">
-        {catalog ? <span aria-current="page">Материалы</span> : <Link href={MATERIALS_CATALOG_HREF}>Материалы</Link>}
-        {parts.map((part, index) => <span key={index}><span aria-hidden="true">/</span>{index === parts.length - 1 ? <span aria-current="page">{conditions ? 'Актуальные условия' : part}</span> : <Link href={materialHref(parts.slice(0, index + 1))}>{part}</Link>}</span>)}
+        {catalog ? <span aria-current="page">Материалы</span> : <Link href={catalogHref}>Материалы</Link>}
+        {parts.map((part, index) => <span key={index}><span aria-hidden="true">/</span>{index === parts.length - 1 ? <span aria-current="page">{conditions ? 'Актуальные условия' : part}</span> : <Link href={folderHref(parts.slice(0, index + 1))}>{part}</Link>}</span>)}
       </nav>
       <h1 className="mb-title" ref={topRef} tabIndex={-1}>{title}</h1>
       {catalog && <p className="mb-subtitle">Фото, видео и презентации проектов. Условия сотрудничества и калькулятор рассрочки.</p>}
       {loading ? <div className="mb-loading" role="status">Загрузка...</div> : error ? <div className="mb-empty" role="alert"><p>Не удалось загрузить материалы. Файлы не удалены — попробуйте обновить список.</p><button className="mb-button" onClick={retryLoading}>Повторить загрузку</button></div> : catalog ? (
         <div className="mb-grid mb-catalog-grid" data-tour="materials-grid" data-material-catalog>
-          {projectGroups.map(g => <FolderCard key={g.id} title={g.title} meta="Фото · Видео · Презентации" href={materialHref([g.title])} cover={materialsProjectCover(g.title, layout)} />)}
-          <FolderCard title="Актуальные условия" meta="Условия сотрудничества · Калькулятор рассрочки" href={MATERIALS_CONDITIONS_HREF} cover={{ kind: 'image', src: '/v2/img/materials-conditions.webp' }} />
+          {projectGroups.map(g => <FolderCard key={g.id} title={g.title} meta="Фото · Видео · Презентации" href={folderHref([g.title])} cover={materialsProjectCover(g.title, layout)} />)}
+          <FolderCard title="Актуальные условия" meta="Условия сотрудничества · Калькулятор рассрочки" href={cabinet ? folderHref(['conditions']) : MATERIALS_CONDITIONS_HREF} cover={{ kind: 'image', src: '/v2/img/materials-conditions.webp' }} />
         </div>
       ) : conditions ? <>
         {termsError && <div className="mb-empty" role="alert"><p>Не удалось загрузить актуальные условия.</p><button className="mb-button" onClick={retryLoading}>Повторить загрузку</button></div>}
         {fileSection('Условия сотрудничества', conditionDocs, 'document')}
         {fileSection('Другие материалы и документы', extraDocs.filter(d => !conditionDocs.some(c => c.fileUrl === d.fileUrl)), 'document')}
       </> : <>
-        {folders.length > 0 && !foldersInDocumentRow && <section className="mb-section"><h2 className="mb-section-title">Папки <span>({folders.length})</span></h2><div className="mb-grid">{folders.map(folder => { const nested = [...parts, folder]; return <FolderCard key={folder} title={folder} meta={mediaCountsLabel(mediaCountsUnder(mapped, nested))} href={materialHref(nested)} cover={materialsFolderCover(layout, mapped, nested)} />; })}</div></section>}
+        {folders.length > 0 && !foldersInDocumentRow && <section className="mb-section"><h2 className="mb-section-title">Папки <span>({folders.length})</span></h2><div className="mb-grid">{folders.map(folder => { const nested = [...parts, folder]; return <FolderCard key={folder} title={folder} meta={mediaCountsLabel(mediaCountsUnder(mapped, nested))} href={folderHref(nested)} cover={materialsFolderCover(layout, mapped, nested)} />; })}</div></section>}
         {fileSection('Фотографии', files.filter(isMaterialImage), 'image')}
         {fileSection('Видео', files.filter(isMaterialVideo), 'video')}
         {fileSection('Документы и презентации', files.filter(d => !isMaterialImage(d) && !isMaterialVideo(d)), 'document', foldersInDocumentRow ? folders : [])}
-        {!folders.length && !files.length && <div className="mb-empty"><Folder size={48} aria-hidden="true" /><p>В этой папке пока нет файлов</p><Link className="mb-button" href={MATERIALS_CATALOG_HREF}>Открыть каталог материалов</Link></div>}
+        {!folders.length && !files.length && <div className="mb-empty"><Folder size={48} aria-hidden="true" /><p>В этой папке пока нет файлов</p><Link className="mb-button" href={catalogHref}>Открыть каталог материалов</Link></div>}
       </>}
       <footer className="mb-footer"><div className="mb-footer-contacts"><span>По вопросам получения материалов:</span><a href="tel:+74992262249">+7 (499) 226-22-49</a><a href={'mailto:' + MATERIALS_CONTACT_EMAIL}>{MATERIALS_CONTACT_EMAIL}</a></div><button type="button" className="mb-button mb-to-top" aria-label="Наверх" onClick={scrollFolderTop}><ArrowUp size={18} aria-hidden="true" />Наверх</button></footer>
     </div>

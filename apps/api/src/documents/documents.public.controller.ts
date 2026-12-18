@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Header, Param, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { DocumentsService } from './documents.service';
 
@@ -6,6 +6,12 @@ import { DocumentsService } from './documents.service';
 @Controller('public/documents')
 export class DocumentsPublicController {
   constructor(private readonly documentsService: DocumentsService) {}
+
+  @Get(':id/pdf-preview')
+  @Header('Cache-Control', 'no-store')
+  pdfPreview(@Param('id') id: string) {
+    return this.documentsService.getPdfPreview(id, true);
+  }
 
   @Get('layout')
   @ApiOperation({ summary: 'Materials folder grouping for landing and public browser' })

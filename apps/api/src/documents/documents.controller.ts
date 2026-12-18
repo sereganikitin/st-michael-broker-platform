@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Header, Param, Query, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { DocumentsService } from './documents.service';
@@ -25,5 +25,11 @@ export class DocumentsController {
   @Get(':id/download')
   async downloadDocument(@Param('id') id: string) {
     return this.documentsService.getDownloadUrl(id);
+  }
+
+  @Get(':id/pdf-preview')
+  @Header('Cache-Control', 'private, no-store')
+  pdfPreview(@Param('id') id: string) {
+    return this.documentsService.getPdfPreview(id, false);
   }
 }
