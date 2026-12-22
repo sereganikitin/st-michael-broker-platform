@@ -15,7 +15,7 @@ import Link from 'next/link';
 import { PublicHeader } from '@/components/public/PublicHeader';
 import { findInstallmentCalculator } from '@/lib/materials-actions';
 import { materialHref } from '@/lib/materials-folder-tree';
-import { PARTNER_PHOTO, partnerPhones } from '@/lib/partner-contact';
+import { partnerManagers, partnerPhones } from '@/lib/partner-contact';
 import { allTourSlots, bookingForTourDate, bookingFromSlot, calendarDate, defaultTourBooking, isAvailableTourBooking, isCalendarDate, moscowDateTime, nextTourSlot, projectsKey, slotsForTourDay, tourBookingMessage, tourMonthGrid, tourWorkWeek, type TourBooking, type TourEvent } from '@/lib/broker-tour-booking';
 
 export interface LandingV2Data {
@@ -647,7 +647,7 @@ export default function LandingV2({ data }: { data: LandingV2Data }) {
   const email: string = contact.email || 'broker@stmichael.ru';
   const telegram: string = contact.telegram || 'https://t.me/stmichaelBroker';
   const telegramLabel = telegram.replace(/^https?:\/\//, '');
-  const manager = contact.manager || contact.managers?.[0] || { name: 'Никитчук Юрий', role: '', phone: '+7 (919) 999-00-49', additionalPhones: [] };
+  const [manager] = partnerManagers(contact);
   const managerPhones = partnerPhones(manager);
   const hours: string = contact.phoneHours || 'Ежедневно с 9:00 до 21:00';
   // Заголовок горячей линии в макете — две строки; если в CMS стандартный текст, переносим как в макете.
@@ -891,7 +891,7 @@ export default function LandingV2({ data }: { data: LandingV2Data }) {
                   <a href={telegram} target="_blank" rel="noopener noreferrer" aria-label="Telegram" title={telegramLabel}><img src="/v2/svg/icon-telegram.svg" alt="" /></a>
                 </div>
                 <div className="v2-contact-block v2-contact-block--person">
-                  <img className="v2-contact-photo" src={PARTNER_PHOTO} alt={manager.name || ''} />
+                  {manager.photo && <img className="v2-contact-photo" src={manager.photo} alt={manager.name || ''} />}
                   <div>
                     <div className="v2-contact-main">{manager.name}{managerPhones.map(item => <a className="v2-partner-phone" key={item.href} href={item.href}>{item.label}</a>)}</div>
                     <div className="v2-contact-sub">{manager.role}</div>

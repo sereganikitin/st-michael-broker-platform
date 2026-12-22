@@ -9,3 +9,4 @@ export * from './schemas';
 
 export * from './materials-folder-layout';
 export * from './cooperation-terms';
+export * from './partner-manager';

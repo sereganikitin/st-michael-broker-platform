@@ -1,5 +1,6 @@
 'use client';
 
+import { partnerManagers, partnerPhones } from '@/lib/partner-contact';
 import { LOYALTY_TEXT, PAYOUT_TEXT, publishedCommissionCards } from '@shared/cooperation-terms';
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -1143,15 +1144,6 @@ const DEFAULT_CONTACT = {
   phoneHours: 'Ежедневно с 9:00 до 21:00',
   email: 'info@zorge9.com',
   telegram: 'https://t.me/stmichaelBroker',
-  // 2026-09-17 (владелец): Ксения Цепляева больше не работает — её карточка
-  // и личный мобильный убраны. Персональный контакт — Дарья Великанова.
-  managers: [
-    {
-      name: 'Дарья Великанова',
-      role: 'Менеджер по работе с брокерами',
-      phone: '+7 (930) 012-94-52',
-    },
-  ],
 };
 const DEFAULT_PROJECTS = [
   { id: 'p1', slug: 'zorge9', tag: null, name: 'Зорге', subtitle: '9', description: '', ctaText: 'Смотреть каталог', ctaHref: 'https://stmichael.ru/lots?property_type=apartments' },
@@ -2190,10 +2182,7 @@ body{background:var(--white);color:var(--black);font-family:'Inter',sans-serif;f
 
               {/* Персональные менеджеры — массив, поддерживает legacy одиночный manager */}
               {(() => {
-                const list = Array.isArray(contact.managers) && contact.managers.length > 0
-                  ? contact.managers
-                  : (contact.manager ? [contact.manager] : []);
-                if (list.length === 0) return null;
+                const list = partnerManagers(contact);
                 return (
                   // 2026-09-09: класс нужен, чтобы на телефоне сетка схлопывалась в
                   // один столбец. Без него два столбца по 188 px держали минимальную
@@ -2215,7 +2204,9 @@ body{background:var(--white);color:var(--black);font-family:'Inter',sans-serif;f
                         </div>
                         <div style={{fontSize:15,fontWeight:600,color:'var(--black)',marginBottom:2}}>{m.name}</div>
                         {m.role && <div style={{fontSize:11,color:'var(--muted)',marginBottom:6,lineHeight:1.5}}>{m.role}</div>}
-                        {m.phone && <div style={{fontSize:13}}><a href={`tel:${m.phone.replace(/\D/g,'')}`} style={{color:'var(--black)',fontWeight:600}}>{m.phone}</a></div>}
+                        {partnerPhones(m).map(item => (
+                          <div key={item.href} style={{fontSize:13}}><a href={item.href} style={{color:'var(--black)',fontWeight:600}}>{item.label}</a></div>
+                        ))}
                       </div>
                     ))}
                   </div>
