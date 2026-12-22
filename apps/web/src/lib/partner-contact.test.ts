@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { PARTNER_PHOTO, partnerPhones } from './partner-contact';
+import { partnerManagers, partnerPhones } from './partner-contact';
 import { contactDateFromInput, contactDateToInput } from './moscow-contact-date';
 import { AGENCY_QUEUE_FIELDS, agencyQueueContact, restoredAgencyFilters, restoredQueueFields, sourcePriority } from './agency-workspace-view';
 
@@ -99,12 +99,25 @@ test('legacy contacts keep their phone and malformed extras are ignored', () => 
   assert.equal(partnerPhones({phone:'+7 499 226-22-49',additionalPhones:'not-an-array'}).length,1);
   assert.deepEqual(partnerPhones({}),[]);
 });
-test('new portrait URL avoids the previously cached asset', () => {
-  assert.notEqual(PARTNER_PHOTO,'/v2/img/manager-daria.webp');
-  assert.notEqual(PARTNER_PHOTO,'/v2/img/manager-anastasia-20261020.webp');
-  const photo=readFileSync(new URL('../../public'+PARTNER_PHOTO,import.meta.url));
-  assert.equal(photo.toString('ascii',8,12),'WEBP');
-  const component=readFileSync(new URL('../app/v2/LandingV2.tsx',import.meta.url),'utf8');
-  assert.match(component,/src=\{PARTNER_PHOTO\}/);
-  assert.match(component,/managerPhones\.map/);
+test('both landing pages use the same dialable partner card and portrait without CMS', () => {
+  const [manager] = partnerManagers({});
+  assert.equal(manager.name, 'Юрий Никитчук');
+  assert.equal(manager.role, 'Руководитель отдела по работе с партнёрами');
+  assert.deepEqual(partnerPhones(manager), [{ label: '+7 919 999-00-49', href: 'tel:+79199990049' }]);
+  assert.match(manager.photo, /^\/v2\/img\/manager-yuri-nikitchuk-\d+\.webp$/);
+  const photo = readFileSync(new URL('../../public' + manager.photo, import.meta.url));
+  assert.equal(photo.toString('ascii', 8, 12), 'WEBP');
+  for (const file of ['LandingClient.tsx', 'v2/LandingV2.tsx']) {
+    const source = readFileSync(new URL('../app/' + file, import.meta.url), 'utf8');
+    assert.match(source, /partnerManagers\(contact\)/);
+    assert.doesNotMatch(source, /manager-anastasia|manager-daria|Вишневская|Великанова/);
+  }
+  const sql = readFileSync(new URL('../../../../packages/database/prisma/migrations/20261222000100_partner_manager/migration.sql', import.meta.url), 'utf8');
+  for (const value of [manager.name, manager.role, manager.phone, manager.photo]) assert.ok(sql.includes(value));
+});
+test('CMS edits win over the legacy first entry and preserve additional managers', () => {
+  const manager = { name: 'Новый контакт' };
+  const second = { name: 'Второй контакт' };
+  assert.deepEqual(partnerManagers({manager, managers: [{name:'Старый контакт'}, second]}), [manager, second]);
+  assert.deepEqual(partnerManagers({managers:[second]}), [second]);
 });

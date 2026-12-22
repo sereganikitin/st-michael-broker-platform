@@ -1,6 +1,11 @@
-// 22.10.2026 (владелец): квадратный кадр с лицом по центру (вариант C), новое
-// имя файла — чтобы браузеры не показывали закэшированную старую обрезку.
-export const PARTNER_PHOTO = '/v2/img/manager-anastasia-20261022.webp';
+import { DEFAULT_PARTNER_MANAGER } from '../../../../packages/shared/src/partner-manager';
+
+// Старая и новая страницы должны выбирать один и тот же первый контакт.
+export function partnerManagers(contact: { manager?: any; managers?: any[] }) {
+  const list = Array.isArray(contact.managers) ? contact.managers : [];
+  if (contact.manager) return [contact.manager, ...list.slice(1)];
+  return list.length ? list : [DEFAULT_PARTNER_MANAGER];
+}
 
 export function partnerPhones(manager: { phone?: unknown; additionalPhones?: unknown }) {
   const extra = Array.isArray(manager.additionalPhones) ? manager.additionalPhones : [];

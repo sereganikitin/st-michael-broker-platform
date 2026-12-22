@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Inject, Logger, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { PrismaClient } from "@st-michael/database";
-import { publishedCommissionCards, PAYOUT_TEXT } from '@st-michael/shared';
+import { DEFAULT_PARTNER_MANAGER, publishedCommissionCards, PAYOUT_TEXT } from '@st-michael/shared';
 import { publishedCooperationContent } from './published-cooperation-content';
 import {
   AmoCrmAdapter,
@@ -177,20 +177,8 @@ const DEFAULT_CONTENT: Record<string, any> = {
     phoneHours: "Ежедневно с 9:00 до 21:00",
     email: "info@zorge9.com",
     telegram: "https://t.me/stmichaelBroker",
-    // 2026-09-17 (владелец): Ксения Цепляева больше не работает. Персональный
-    // контакт — Дарья Великанова; общий телефон отдела остаётся прежним.
-    manager: {
-      name: "Дарья Великанова",
-      role: "Менеджер по работе с брокерами",
-      phone: "+7 (930) 012-94-52",
-    },
-    managers: [
-      {
-        name: "Дарья Великанова",
-        role: "Менеджер по работе с брокерами",
-        phone: "+7 (930) 012-94-52",
-      },
-    ],
+    manager: DEFAULT_PARTNER_MANAGER,
+    managers: [DEFAULT_PARTNER_MANAGER],
   },
 };
 
@@ -1645,7 +1633,7 @@ export class CmsService {
     }
 
     // 2026-09-17 (владелец): Ксения Цепляева больше не работает — в сохранённом
-    // блоке контактов её карточку заменяем на Дарью Великанову.
+    // блоке контактов её карточку заменяем на действующего менеджера.
     // Идемпотентно: срабатывает, только пока в БД стоит прежняя фамилия.
     try {
       const contactRow = await this.prisma.siteContent.findUnique({
@@ -1661,11 +1649,6 @@ export class CmsService {
           )
         : false;
       if (contactValue && (staleManager || staleList)) {
-        const darya = {
-          name: "Дарья Великанова",
-          role: "Менеджер по работе с брокерами",
-          phone: "+7 (930) 012-94-52",
-        };
         const keptManagers = (
           Array.isArray(contactValue.managers) ? contactValue.managers : []
         ).filter((item: any) => !/Цепляева/i.test(String(item?.name || "")));
@@ -1674,12 +1657,12 @@ export class CmsService {
           data: {
             value: {
               ...contactValue,
-              manager: staleManager ? darya : contactValue.manager,
-              managers: keptManagers.length ? keptManagers : [darya],
+              manager: staleManager ? DEFAULT_PARTNER_MANAGER : contactValue.manager,
+              managers: keptManagers.length ? keptManagers : [DEFAULT_PARTNER_MANAGER],
             },
           },
         });
-        console.log("[CMS migration] контакт Ксении заменён на Дарью");
+        console.log("[CMS migration] обновлён устаревший контакт партнёров");
       }
     } catch (error) {
       console.warn("[CMS migration] не удалось обновить блок контактов", error);
