@@ -1,4 +1,4 @@
-import { publishedPaymentRatesText, LOYALTY_TEXT } from '../../../../packages/shared/src/cooperation-terms';
+import { COOPERATION_TERMS, publishedPaymentRatesText, LOYALTY_TEXT } from '../../../../packages/shared/src/cooperation-terms';
 export { publishedPaymentRatesText, publishedInstallmentPayoutText } from '../../../../packages/shared/src/cooperation-terms';
 export type CommissionProject = 'ZORGE9' | 'SILVER_BOR';
 
@@ -103,7 +103,7 @@ export function getCommissionMinRate(
   policy: ActiveCommissionPolicy | null | undefined,
 ): number | null {
   if (!policy) return null;
-  if (policy.basis === 'SALES_RUB_2026') return 4.2;
+  if (policy.basis === 'SALES_RUB_2026') return COOPERATION_TERMS.installmentRate;
 
   if (policy.mode === 'FLAT') return numericRate(policy.flatRate);
 

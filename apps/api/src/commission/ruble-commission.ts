@@ -1,4 +1,4 @@
-import { COOPERATION_TERMS, publishedPaymentRatesText, LOYALTY_TEXT, TERMS_PERIOD_TEXT, SILVER_SUBSIDY_NOTE } from '@st-michael/shared';
+import { COOPERATION_TERMS, publishedPaymentRatesText, LOYALTY_TEXT, TERMS_PERIOD_TEXT } from '@st-michael/shared';
 
 export const RUB_COMMISSION_MARKER = 'SALES_RUB_2026'; // wire compatibility; period comes from the manifest
 export const RUB_TERMS_SOURCE_SHA256 = COOPERATION_TERMS.sourceSha256;
@@ -19,12 +19,12 @@ export function currentRubleDisplayPolicies(date = new Date()): any[] | null {
   if (!currentRubleTerms(date)) return null;
   return RUBLE_PROJECTS.map(project => ({
     id: null, project, mode:'PROGRESSIVE', basis:RUB_COMMISSION_MARKER,
-    source:'PUBLISHED_COOPERATION_TERMS', sourceName:'Условия сотрудничества ST MICHAEL.pdf', sourceSha256:RUB_TERMS_SOURCE_SHA256,
+    source:'PUBLISHED_COOPERATION_TERMS', sourceName:'Условия сотрудничества ST MICHAEL до 31.03.2027', sourceSha256:RUB_TERMS_SOURCE_SHA256,
     sourceUrl:RUB_TERMS_SOURCE_URL,
     levels:RUB_COMMISSION_LEVELS_BY_PROJECT[project], flatRate:null,
     minRate:4 + RUB_BONUS_LEVELS[0][1],
     maxRate:RUB_FULL_RATE[project] + RUB_BONUS_LEVELS[RUB_BONUS_LEVELS.length - 1][1],
-    installmentEnabled:true, installmentDiscount:.5, subsidizedMortgageEnabled:COOPERATION_TERMS.subsidizedRate[project] !== null, subsidizedMortgageRate:COOPERATION_TERMS.subsidizedRate[project], subsidizedMortgageStatus:project === 'SILVER_BOR' ? 'PENDING_CONFIRMATION' : 'CONFIRMED',
+    installmentEnabled:true, installmentDiscount:.5, subsidizedMortgageEnabled:COOPERATION_TERMS.subsidizedRate[project] !== null, subsidizedMortgageRate:COOPERATION_TERMS.subsidizedRate[project], subsidizedMortgageStatus:'CONFIRMED',
     displayNote:`${publishedPaymentRatesText(project)} ${LOYALTY_TEXT} ${TERMS_PERIOD_TEXT}`, termsVersion:COOPERATION_TERMS.version, loyaltyEndDate:COOPERATION_TERMS.loyaltyUntil,
     startDate:RUB_DISPLAY_START, endDate:RUB_DISPLAY_END,
   }));
@@ -64,17 +64,13 @@ export function rublePaymentRate(project: string, paymentMode: string, downPayme
   if (!isRubleProject(project)) throw new Error('Unsupported project');
   if (paymentMode === 'FULL') return RUB_FULL_RATE[project];
   if (paymentMode === 'SUBSIDIZED_MORTGAGE') {
-    const rate = COOPERATION_TERMS.subsidizedRate[project];
-    if (rate === null) throw new Error(SILVER_SUBSIDY_NOTE);
-    return rate;
+    return COOPERATION_TERMS.subsidizedRate[project];
   }
   if (paymentMode === 'INSTALLMENT') {
-    if (!Number.isFinite(downPaymentPercent) || downPaymentPercent! < 0 || downPaymentPercent! > 100) {
+    if (downPaymentPercent !== undefined && (!Number.isFinite(downPaymentPercent) || downPaymentPercent < 0 || downPaymentPercent > 100)) {
       throw new Error('Specify down payment percentage');
     }
-    // Zorge 9: ПВ от 30% включительно — 4,5%. КСБ: ПВ более 50% — 4,5%.
-    if (project === 'ZORGE9') return downPaymentPercent! >= 30 ? 4.5 : 4;
-    return downPaymentPercent! > 50 ? 4.5 : 4;
+    return COOPERATION_TERMS.installmentRate;
   }
   throw new Error('Unsupported payment mode');
 }

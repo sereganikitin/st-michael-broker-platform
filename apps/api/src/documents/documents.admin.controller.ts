@@ -56,6 +56,13 @@ export class DocumentsAdminController {
     });
   }
 
+  @Post(':id/replace')
+  @Roles(UserRole.ADMIN)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 200 * 1024 * 1024 } }))
+  async replace(@Param('id') id: string, @UploadedFile() file: Express.Multer.File, @Body('expectedUrl') expectedUrl: string, @Body('name') name?: string) {
+    return this.documentsService.replaceFile(id, file, expectedUrl, name);
+  }
+
   @Post('external')
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: 'Add external link as a document' })

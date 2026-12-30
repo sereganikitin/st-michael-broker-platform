@@ -4,10 +4,10 @@ import { resolve } from 'node:path';
 import { COOPERATION_TERMS } from '@st-michael/shared';
 import { publishedCooperationContent } from './published-cooperation-content';
 
-const now = new Date('2026-12-05T12:00:00Z');
+const now = new Date('2027-01-05T12:00:00Z');
 describe('reviewed cooperation edition', () => {
   it('pins the exact reviewed four-page PDF rather than a mutable CMS title', () => {
-    const pdf = readFileSync(resolve(__dirname, '../../../../assets/cooperation/cooperation-terms-2026-11-20.pdf'));
+    const pdf = readFileSync(resolve(__dirname, '../../../../assets/cooperation/cooperation-terms-2027-03-31.pdf'));
     expect(createHash('sha256').update(pdf).digest('hex')).toBe(COOPERATION_TERMS.sourceSha256);
   });
   it('removes stale financial CMS fields while preserving editorial headings and stored source', () => {
@@ -21,11 +21,11 @@ describe('reviewed cooperation edition', () => {
     expect(JSON.stringify(result)).not.toContain('8%');
     expect(JSON.stringify(result.cards)).toContain('Аренда фитнеса в Зорге 9 — 100%');
     expect(JSON.stringify(result.cards)).toContain('31.12.2027');
-    expect(JSON.stringify(result.cards)).toContain('31.12.2026');
+    expect(JSON.stringify(result.cards)).toContain('31.03.2027');
     expect(JSON.stringify(old)).toBe(copy);
   });
   it('shows no expired base rates while retaining the separately valid loyalty explanation', () => {
-    const content = publishedCooperationContent('commission', {}, new Date('2026-12-31T21:00:00Z'));
+    const content = publishedCooperationContent('commission', {}, new Date('2027-03-31T21:00:00Z'));
     expect(JSON.stringify(content)).toContain('Срок базовых ставок закончился');
     expect(JSON.stringify(content)).not.toContain('5,5%');
     expect(JSON.stringify(content)).toContain('2027');

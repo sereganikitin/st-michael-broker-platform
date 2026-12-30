@@ -56,10 +56,12 @@ export default function CommissionPage() {
     paymentMode: 'FULL',
   });
   const [calcError, setCalcError] = useState('');
+  const [listPrice, setListPrice] = useState('');
+  const [alreadyPaid, setAlreadyPaid] = useState('');
   const [throughAggregator, setThroughAggregator] = useState(false);
   const [calculating, setCalculating] = useState(false);
   const requestId = useRef(0);
-  useEffect(() => { requestId.current++; setCalcResult(null); setCalcError(''); setCalculating(false); }, [calcForm, throughAggregator]);
+  useEffect(() => { requestId.current++; setCalcResult(null); setCalcError(''); setCalculating(false); }, [calcForm, throughAggregator, listPrice, alreadyPaid]);
   // 2026-07-02/03: держим сырой CMS-value; параметры калькулятора и
   // карточки условий вычисляются ниже по selectedProject.
   const [cmsCommission, setCmsCommission] = useState<any>({});
@@ -173,6 +175,8 @@ export default function CommissionPage() {
         paymentMode: calcForm.paymentMode,
         downPaymentPercent: calcForm.downPaymentPercent,
         throughAggregator,
+        listPrice: calcForm.paymentMode === 'SUBSIDIZED_MORTGAGE' ? Number(listPrice) : undefined,
+        alreadyPaid: calcForm.paymentMode === 'INSTALLMENT' ? Number(alreadyPaid) : undefined,
       });
       if (id === requestId.current) setCalcResult(result);
     } catch (err: any) {
@@ -395,15 +399,19 @@ export default function CommissionPage() {
                 ))}
               </div>
             </div>
+            {isRuble && calcForm.paymentMode === 'SUBSIDIZED_MORTGAGE' && <label className="label">Цена по прайс-листу без надбавки за субсидирование (₽)
+              <input className="input" type="number" min="0.01" step="0.01" required value={listPrice} onChange={(e) => setListPrice(e.target.value)} />
+            </label>}
             {calculatorPaymentTerms?.subsidizedMortgageNote && <p className="text-sm text-text-muted">{calculatorPaymentTerms.subsidizedMortgageNote}</p>}
             {isRuble && <label className="flex gap-2 text-sm"><input type="checkbox" checked={throughAggregator} onChange={(e) => setThroughAggregator(e.target.checked)} />Сделка через агрегатора — без накопительной надбавки</label>}
             {calcError && (
               <div className="p-2 bg-error/10 text-error rounded text-sm">{calcError}</div>
             )}
             {isRuble && calcForm.paymentMode === 'INSTALLMENT' && (
-              <div><label className="label">Первоначальный взнос (%)</label>
+              <div><label className="label">Всего поступило по договору (% от цены договора)</label>
                 <input className="input" type="number" min="0" max="100" step="0.1" required value={calcForm.downPaymentPercent ?? ''}
                   onChange={(e) => { setCalcForm({ ...calcForm, downPaymentPercent: e.target.value === '' ? undefined : Number(e.target.value) }); setCalcResult(null); }} />
+                <label className="label">Комиссия, уже выплаченная брокеру (₽)<input className="input" type="number" min="0" step="0.01" value={alreadyPaid} placeholder="0" onChange={(e) => setAlreadyPaid(e.target.value)} /></label>
               </div>
             )}
             <button type="submit" disabled={calculating || !commission || commission.basis === 'CURRENT_TERMS_UNAVAILABLE'} className="btn btn-primary w-full">{calculating ? 'Расчёт…' : 'Рассчитать'}</button>
@@ -412,6 +420,7 @@ export default function CommissionPage() {
           {calcResult && (
             <div className="mt-4 p-4 bg-surface-secondary rounded-lg">
               {calcResult.isEstimate && <p className="text-xs text-text-muted mb-3">Предварительный расчёт по условиям лендинга. Не является подтверждённым начислением; требуется сверка полного объёма договоров агентства.</p>}
+              {calcResult.payable != null && <p className="mb-2">К выплате сейчас — {Number(calcResult.payable).toLocaleString('ru-RU')} ₽</p>}
               {calcResult.bonusBasisNote && <p className="text-xs text-text-muted mb-3">{calcResult.bonusBasisNote} Основание надбавки: {Number(calcResult.bonusBasisRub).toLocaleString('ru-RU')} ₽.</p>}
               <div className="flex justify-between text-sm mb-2">
                 <span className="text-text-muted">Сумма:</span>
