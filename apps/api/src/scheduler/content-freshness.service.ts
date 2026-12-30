@@ -91,13 +91,13 @@ export class ContentFreshnessService {
   }
 
   private async documentWarning(now: Date): Promise<string | null> {
-    const docs = await this.prisma.document.findMany({ where: { category: 'cooperation', isPublic: true }, select: { name: true, fileUrl: true } });
-    const terms = docs.filter(d => /условия\s+сотрудничества|условия\s+вознаграждения/i.test(d.name));
+    const docs = await this.prisma.document.findMany({ where: { category: 'cooperation', isPublic: true }, select: { name: true, fileUrl: true, description: true } });
+    const terms = docs.filter(d => d.description?.includes('[landing-rewards-button]') || /условия\s+сотрудничества|условия\s+вознаграждения/i.test(d.name));
     if (now < new Date(COOPERATION_TERMS.publishedAt)) return conditionsWarning(terms.map(d => d.name), now);
-    if (terms.length !== 1 || terms[0].fileUrl !== COOPERATION_TERMS.sourceUrl)
+    if (terms.length !== 1 || !/^\/files\/cooperation\/[a-zA-Z0-9_-]+\.pdf$/.test(terms[0].fileUrl))
       return `Опубликованный PDF условий не совпадает с проверенным источником калькулятора (${COOPERATION_TERMS.version}). ${TERMS_REFRESH_CHECKLIST}`;
-    // Read only the pinned local path, never a URL supplied through CMS.
-    const sourcePath = join(process.env.UPLOADS_DIR || '/app/uploads', COOPERATION_TERMS.sourceUrl.slice('/files/'.length));
+    // Only a single local PDF filename can pass the path check above.
+    const sourcePath = join(process.env.UPLOADS_DIR || '/app/uploads', terms[0].fileUrl.slice('/files/'.length));
     try {
       const info = await stat(sourcePath);
       if (info.size > 10 * 1024 * 1024) throw new Error('Unexpected terms size');
@@ -105,7 +105,7 @@ export class ContentFreshnessService {
         return `Содержимое PDF изменилось без обновления проверенных условий калькулятора. ${TERMS_REFRESH_CHECKLIST}`;
     } catch { return `Файл проверенных условий недоступен. Сверка PDF и калькулятора не выполнена. ${TERMS_REFRESH_CHECKLIST}`; }
     if (now > new Date(COOPERATION_TERMS.baseRatesUntil))
-      return `Истёк срок базовых ставок комиссии (31.12.2026). Срок программы лояльности не продлевает ставки. ${TERMS_REFRESH_CHECKLIST}`;
+      return `Истёк срок базовых ставок комиссии (${new Date(COOPERATION_TERMS.baseRatesUntil).toLocaleDateString('ru-RU', {timeZone:'Europe/Moscow'})}). Срок программы лояльности не продлевает ставки. ${TERMS_REFRESH_CHECKLIST}`;
     if (moscowCalendar(now).daysLeft <= 5)
       return `До конца месяца осталось не более 5 дней. Проверьте и опубликуйте следующую редакцию условий. ${TERMS_REFRESH_CHECKLIST}`;
     return null;

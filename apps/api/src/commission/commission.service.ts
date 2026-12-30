@@ -1,4 +1,4 @@
-import { COOPERATION_TERMS, SILVER_SUBSIDY_NOTE, LOYALTY_TEXT } from '@st-michael/shared';
+import { COOPERATION_TERMS, LOYALTY_TEXT } from '@st-michael/shared';
 import { Injectable, Inject, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaClient, CommissionLevel, CommissionMode } from '@st-michael/database';
 import { confirmedAgencySalesRub, currentRubleTerms, isRublePolicy, isRubleProject, prospectiveRubleBonus, RUB_DISPLAY_END, RUB_COMMISSION_LEVELS_BY_PROJECT, RUB_FULL_RATE, rubleBonus, rublePaymentRate } from './ruble-commission';
@@ -215,7 +215,7 @@ export class CommissionService {
         },
         modes: { ZORGE9: 'PROGRESSIVE', SILVER_BOR: 'PROGRESSIVE' },
         scales: RUB_COMMISSION_LEVELS_BY_PROJECT,
-        paymentTerms: { ZORGE9: { installmentEnabled: true, subsidizedMortgageEnabled: true, subsidizedMortgageRate: 4 }, SILVER_BOR: { installmentEnabled: true, subsidizedMortgageEnabled: false, subsidizedMortgageRate: null, subsidizedMortgageStatus: 'PENDING_CONFIRMATION', subsidizedMortgageNote: SILVER_SUBSIDY_NOTE } },
+        paymentTerms: Object.fromEntries(Object.entries(COOPERATION_TERMS.subsidizedRate).map(([project, rate]) => [project, { installmentEnabled: true, subsidizedMortgageEnabled: true, subsidizedMortgageRate: rate, subsidizedMortgageStatus: 'CONFIRMED' }])),
         totalEarned: paid.reduce((sum, item) => sum + Number(item.commissionAmount), 0),
         agency: primaryAgency ? { id: primaryAgency.id, name: primaryAgency.name, inn: primaryAgency.inn } : null,
       };
@@ -350,6 +350,8 @@ export class CommissionService {
     downPaymentPercent?: number;
     brokerId: string;
     throughAggregator?: boolean;
+    listPrice?: number;
+    alreadyPaid?: number;
   }) {
     if (new Date() > RUB_DISPLAY_END) throw new BadRequestException('Срок опубликованных условий закончился. Требуется актуальная редакция комиссии.');
     // 2026-07-01: раньше калькулятор требовал agencyInn в форме. Теперь
@@ -371,7 +373,6 @@ export class CommissionService {
     // Условия оплаты теперь являются частью активной CommissionPolicy.
     // CMS остаётся только fallback для старых политик с null в новых полях.
     if (currentRubleTerms()) {
-      if (data.project === 'SILVER_BOR' && data.paymentMode === 'SUBSIDIZED_MORTGAGE') throw new BadRequestException(SILVER_SUBSIDY_NOTE);
       const salesRub = data.throughAggregator ? 0 : await confirmedAgencySalesRub(this.prisma, agency?.id);
       if (salesRub === null) throw new BadRequestException('Объём продаж агентства не подтверждён; требуется сверка данных договоров.');
       if (!isRubleProject(data.project)) throw new BadRequestException('Неизвестный проект.');
@@ -382,7 +383,16 @@ export class CommissionService {
         ? { bonusRate: 0, bonusBasisRub: 0, includesProposedDeal: false }
         : prospectiveRubleBonus(salesRub, data.amount);
       const rate = Math.round((baseRate + bonusRate) * 100) / 100;
-      return { amount: data.amount, rate, baseRate, bonusRate, commission: data.amount * rate / 100, paymentMode: data.paymentMode,
+      // Older API callers supply the commission base as amount.
+      if (data.paymentMode === 'SUBSIDIZED_MORTGAGE' && !data.listPrice) {
+        throw new BadRequestException('Укажите цену по прайс-листу без надбавки за субсидирование.');
+      }
+      const basis = data.paymentMode === 'SUBSIDIZED_MORTGAGE' ? data.listPrice! : data.amount;
+      const commission = Math.round(basis * rate) / 100;
+      const paidShare = data.downPaymentPercent ?? 0;
+      const due = paidShare >= 30 ? commission : Math.round(commission * paidShare) / 100;
+      const payable = data.paymentMode === 'INSTALLMENT' ? Math.max(0, Math.round((due - (data.alreadyPaid ?? 0)) * 100) / 100) : null;
+      return { amount: data.amount, basis, rate, baseRate, bonusRate, commission, payable, paymentMode: data.paymentMode,
         isEstimate:true, mode: 'SALES_RUB_2026', totalSalesRub: salesRub, bonusBasisRub, includesProposedDeal,
         termsVersion: COOPERATION_TERMS.version, sourceUrl: COOPERATION_TERMS.sourceUrl, throughAggregator: !!data.throughAggregator,
         bonusBasisNote: data.throughAggregator ? 'Сделка через агрегатора: накопительная надбавка не применяется, сделка не увеличивает объём.' : `Надбавка рассчитана с учётом этой новой планируемой сделки. Требуется сверка исключения сделок через агрегаторов из накопленного объёма. ${LOYALTY_TEXT}`,

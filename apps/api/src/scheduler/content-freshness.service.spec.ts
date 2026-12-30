@@ -87,20 +87,22 @@ describe('content freshness', () => {
   it('detects replacement PDF even when the title already names next month', async () => {
     const f = setup();
     f.prisma.document.findMany.mockResolvedValue([{name:'Условия сотрудничества январь 2027', fileUrl:'/files/cooperation/new.pdf'}] as any);
-    const warning = await (f.service as any).documentWarning(new Date('2026-12-28T12:00:00Z'));
-    expect(warning).toContain('не совпадает');
+    (fsPromises.stat as jest.Mock).mockResolvedValue({size: 4});
+    (fsPromises.readFile as jest.Mock).mockResolvedValue(Buffer.from('test'));
+    const warning = await (f.service as any).documentWarning(new Date('2027-03-28T12:00:00Z'));
+    expect(warning).toContain('Содержимое PDF изменилось');
     expect(warning).toContain('калькуляторы рассрочки и ипотеки');
     expect(warning).toContain('выгружаемых PDF');
   });
   it('checks actual bytes and dates, not just the unchanged public URL', async () => {
     const f = setup();
     f.prisma.document.findMany.mockResolvedValue([{name:'Условия сотрудничества',fileUrl:COOPERATION_TERMS.sourceUrl}] as any);
-    (fsPromises.stat as jest.Mock).mockResolvedValue({size:676512});
+    (fsPromises.stat as jest.Mock).mockResolvedValue({size:213673});
     (fsPromises.readFile as jest.Mock).mockResolvedValue(Buffer.from('replaced'));
-    expect(await (f.service as any).documentWarning(new Date('2026-12-05T12:00:00Z'))).toContain('Содержимое PDF изменилось');
-    (fsPromises.readFile as jest.Mock).mockResolvedValue(readFileSync(resolve(__dirname,'../../../../assets/cooperation/cooperation-terms-2026-11-20.pdf')));
-    expect(await (f.service as any).documentWarning(new Date('2026-12-05T12:00:00Z'))).toBeNull();
-    expect(await (f.service as any).documentWarning(new Date('2026-12-28T12:00:00Z'))).toContain('калькулятор комиссии');
-    expect(await (f.service as any).documentWarning(new Date('2026-12-31T21:00:00Z'))).toContain('Истёк срок базовых ставок');
+    expect(await (f.service as any).documentWarning(new Date('2027-03-05T12:00:00Z'))).toContain('Содержимое PDF изменилось');
+    (fsPromises.readFile as jest.Mock).mockResolvedValue(readFileSync(resolve(__dirname,'../../../../assets/cooperation/cooperation-terms-2027-03-31.pdf')));
+    expect(await (f.service as any).documentWarning(new Date('2027-03-05T12:00:00Z'))).toBeNull();
+    expect(await (f.service as any).documentWarning(new Date('2027-03-28T12:00:00Z'))).toContain('калькулятор комиссии');
+    expect(await (f.service as any).documentWarning(new Date('2027-03-31T21:00:00Z'))).toContain('Истёк срок базовых ставок');
   });
 });

@@ -1,6 +1,7 @@
-import { Injectable, Inject, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, Inject, ConflictException, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaClient } from '@st-michael/database';
 import {
+  COOPERATION_TERMS,
   DEFAULT_MATERIALS_LAYOUT,
   MATERIALS_LAYOUT_SETTING_KEY,
   discoverDiskPrefixes,
@@ -11,7 +12,7 @@ import {
 } from '@st-michael/shared';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { PdfPreviewCache } from './pdf-preview';
 
 const UPLOADS_ROOT = process.env.UPLOADS_DIR || '/app/uploads';
@@ -155,6 +156,47 @@ export class DocumentsService {
         sortOrder: Number(meta.sortOrder) || 0,
       },
     });
+  }
+
+  /** Keep the document ID, visibility, metadata and landing button when publishing a new version. */
+  async replaceFile(id: string, file: Express.Multer.File, expectedUrl: string, name?: string) {
+    const doc = await this.getDocument(id);
+    if (!file?.buffer.length || !expectedUrl) throw new BadRequestException('Выберите файл для замены.');
+    if (doc.fileUrl !== expectedUrl) throw new ConflictException('Документ уже обновлён. Обновите список.');
+    const extension = path.extname(doc.fileUrl).toLowerCase();
+    if (!VALID_CATEGORIES.has(doc.category) || !doc.fileUrl.startsWith(PUBLIC_PREFIX + '/' + doc.category + '/') ||
+        !/^\.[a-z0-9]{1,10}$/.test(extension) || path.extname(file.originalname).toLowerCase() !== extension) {
+      throw new BadRequestException('Выберите локальный файл того же формата.');
+    }
+    if (extension === '.pdf' && file.buffer.subarray(0, 5).toString() !== '%PDF-') {
+      throw new BadRequestException('Файл не является PDF.');
+    }
+    const updatedName = name === undefined ? doc.name : String(name).trim();
+    if (!updatedName || updatedName.length > 255) throw new BadRequestException('Укажите название до 255 символов.');
+    const matchesTerms = doc.category === 'cooperation' && (doc.description || '').includes('[landing-rewards-button]')
+      ? createHash('sha256').update(file.buffer).digest('hex') === COOPERATION_TERMS.sourceSha256
+      : null;
+    // Keep the approved source URL on repeat uploads of the published PDF.
+    if (expectedUrl === COOPERATION_TERMS.sourceUrl && matchesTerms && updatedName === doc.name) {
+      const current = await fs.readFile(path.join(UPLOADS_ROOT, expectedUrl.slice('/files/'.length))).catch(() => null);
+      if (current?.equals(file.buffer)) return { id, fileUrl: expectedUrl, fileSize: file.buffer.length, matchesTerms };
+    }
+    const filename = randomUUID() + extension;
+    const directory = path.join(UPLOADS_ROOT, doc.category);
+    const fileUrl = [PUBLIC_PREFIX, doc.category, filename].join('/');
+    const destination = path.join(directory, filename);
+    await fs.mkdir(directory, { recursive: true });
+    await fs.writeFile(destination, file.buffer, { flag: 'wx' });
+    // A concurrent replacement must not overwrite the first editor's version.
+    const changed = await this.prisma.document.updateMany({
+      where: { id, fileUrl: expectedUrl, name: doc.name },
+      data: { fileUrl, fileSize: file.buffer.length, name: updatedName },
+    });
+    if (changed.count !== 1) {
+      await fs.unlink(destination);
+      throw new ConflictException('Документ уже обновлён. Обновите список.');
+    }
+    return { id, fileUrl, fileSize: file.buffer.length, matchesTerms };
   }
 
   async createExternal(meta: {

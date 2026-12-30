@@ -307,24 +307,19 @@ export default function AdminDocumentsPage() {
     if (replaceInputRef.current) replaceInputRef.current.value = '';
     setReplaceTarget(null);
     if (!file || !target) return;
-    if (!confirm(`Заменить «${target.name}» файлом «${file.name}»? Название и место на сайте сохранятся, старый файл будет удалён.`)) return;
+    const name = prompt(`Название на сайте после замены файлом «${file.name}»`, target.name)?.trim();
+    if (!name) return;
     setReplacing(true); setMessage('');
     try {
       const fd = new FormData();
       fd.append('file', file);
-      fd.append('category', target.category);
-      fd.append('name', target.name);
-      const desc = cleanDescription(target.description);
-      if (desc) fd.append('description', desc);
-      if (target.subcategory) fd.append('subcategory', target.subcategory);
-      if (target.project) fd.append('project', target.project);
-      fd.append('isPublic', String(target.isPublic));
-      fd.append('sortOrder', String(target.sortOrder));
-      await apiUpload('/admin/documents/upload', fd);
-      await api(`/admin/documents/${target.id}`, { method: 'DELETE' });
+      fd.append('expectedUrl', target.fileUrl);
+      fd.append('name', name);
+      const result = await apiUpload<{ matchesTerms: boolean | null }>(`/admin/documents/${target.id}/replace`, fd);
       load();
-      setMessage('Файл заменён — на сайте уже новая версия');
-      setTimeout(() => setMessage(''), 3000);
+      setMessage(result.matchesTerms === false
+        ? 'Новый PDF опубликован. Его редакция отличается от источника калькулятора. Сверьте и обновите ставки и сроки.'
+        : 'Файл опубликован. Место на сайте сохранено.');
     } catch (e: any) { setMessage(e.message || 'Ошибка замены'); }
     setReplacing(false);
   };

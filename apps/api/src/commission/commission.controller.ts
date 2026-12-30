@@ -33,13 +33,7 @@ export class CommissionController {
     @Body() body: unknown,
     @CurrentUser() user: CurrentUserPayload,
   ) {
-    const data = commissionCalculationDtoSchema.parse(body) as {
-      amount: number;
-      project: string;
-      paymentMode: 'FULL' | 'INSTALLMENT' | 'SUBSIDIZED_MORTGAGE';
-      downPaymentPercent?: number;
-      throughAggregator?: boolean;
-    };
+    const data = commissionCalculationDtoSchema.parse(body);
     return this.commissionService.calculateCommission({ ...data, brokerId: user.id });
   }
 }

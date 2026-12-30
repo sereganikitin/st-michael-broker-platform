@@ -27,6 +27,6 @@ export function publishedCooperationContent(key: string, value: any, now = new D
     /выплат/i.test(String(item?.label)) ? { ...item, number: '7 раб. дней', label: 'Выплата после подписания в ЭДО' } : item) };
   if (key === 'advantages' && Array.isArray(value.items)) return { ...value, items: value.items.map((item: any) =>
     /выплат/i.test(String(item?.title)) ? { ...item, description: PAYOUT_TEXT }
-      : /комисси/i.test(String(item?.title)) ? { ...item, description: active ? `До 6,5% по Зорге 9 и до 6% по Кварталу Серебряный Бор с учётом накопительной надбавки. ${TERMS_PERIOD_TEXT}` : 'Запросите актуальные ставки комиссии.' } : item) };
+      : /комисси/i.test(String(item?.title)) ? { ...item, description: active ? `До 5,5% при полной оплате и ипотеке по обоим проектам с учётом накопительной надбавки. ${TERMS_PERIOD_TEXT}` : 'Запросите актуальные ставки комиссии.' } : item) };
   return value;
 }
