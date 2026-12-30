@@ -129,6 +129,7 @@ jobs:
           BROKER_FLOOR: ${{ vars.PRODUCTION_MIN_BROKER_ROWS }}
         run: |
           set -eEuo pipefail
+          trap 'echo "PDF check failed at line $LINENO" >&2' ERR
           case "$SSH_HOST" in ""|-*|*[[:space:]]*) exit 1;; esac
           [[ "$SSH_USER" =~ ^[A-Za-z_][A-Za-z0-9_.-]{0,63}$ ]]
           [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] && test "$SSH_PORT" -ge 1 -a "$SSH_PORT" -le 65535
@@ -150,6 +151,7 @@ jobs:
           {
             cat <<'REMOTE_PREFIX'
           set -eEuo pipefail
+          trap 'echo "PDF check failed at line $LINENO" >&2' ERR
           umask 077
           export LC_ALL=C GIT_OPTIONAL_LOCKS=0
           deploy_path=$1; source_sha=$2; deployed_sha=$3; mode=$4; old_hash=$5
